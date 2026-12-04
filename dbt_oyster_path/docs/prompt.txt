@@ -1,9 +1,7 @@
-* write a step by step tutorial based on the documentation
-* follow a step by step pattern, like a developer would develop. Think iteratively (create sources.yml, but list only the tables, then add the fields and descriptions, tehn add test, continue the iteration until finished)
-* do keep every snippet where code is present in the documentation
-* include creation of pilines where it is the most appropriate during the development process, Test the smallest useful child pipeline first, then add
-parameters and activities incrementally
-* before every step write down the goal, the reason doing the step, and why it is needed, when and why it will be used
-* before every step include the goal, why we need it, and verification at the end
-* do not include the data generation notebook steps, we will not write it during the tutorial, jsut use it
-
+*write a step by step tutorial based on the documentation
+*follow a step by step pattern, like a developer would develop. Think iteratively (in the notebbok firs read the data, then save to delta, then take the source table name as parameter, then generate the output table parameter, then check if the file is existing, if the fodler is existing ets. 
+*do keep every snippet where code is present in the documentation
+*include creation of pilines where it is the most appropriate during the development process, also create the pipline iteratevely from the minimum to a more advanced solution
+*before every step write down the goal, the reason doing the step, and why it is needed, when and why it will be used
+*do not include the data generation notebook steps, we will not write it during the tutorial, jsut use it
+also, after a certain level of development, if it is enough for the nest stage, then note that from that point it is extra work, not a bare minimum to continue (like it is enough to have a landed delta in lakehouse to continue with dbt, and aftr saving the table to delta everything in addition is extra work)

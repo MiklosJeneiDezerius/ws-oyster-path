@@ -1,0 +1,6 @@
+input_table, active, type
+Account,1,csv
+Customer,1,csv
+CustomerAdress,1,csv
+DebitCard,1,csv
+Transaction_Ledger,1,csv

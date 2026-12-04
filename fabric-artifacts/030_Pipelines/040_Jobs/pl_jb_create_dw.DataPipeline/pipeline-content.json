@@ -4,31 +4,34 @@
       {
         "type": "TridentNotebook",
         "typeProperties": {
-          "notebookId": "bb04c3a5-b773-90c7-4288-5968b3b1737d",
+          "notebookId": "7af5baca-b714-4fe3-97ee-2a25054c9b2f",
           "workspaceId": "00000000-0000-0000-0000-000000000000",
           "parameters": {
-            "repo_url": {
-              "value": "https://github.com/MiklosJeneiDezerius/demo_oyster_test.git",
+            "p_repo_url": {
+              "value": "https://dev.azure.com/pulze-azure-devops/Oyster/_git/Oyster",
               "type": "string"
             },
-            "branch": {
+            "p_branch": {
               "value": "main",
               "type": "string"
             },
-            "dbt_subfolder": {
-              "value": "dbt_oyster_demo_test_core",
+            "p_dbt_subfolder": {
+              "value": "dbt_oyster_path",
               "type": "string"
             },
-            "dbt_server": {
-              "value": "xe6b73af6wce5cpkwv3dpk3vzi-g67texv6yj3enfghs4qteohnga.datawarehouse.fabric.microsoft.com",
-              "type": "string"
-            },
-            "dbt_command": {
+            "p_dbt_command": {
               "value": "build",
               "type": "string"
             },
-            "dbt_args": {
-              "value": "",
+            "p_dbt_args": {
+              "value": "--threads 1",
+              "type": "string"
+            },
+            "p_ado_token": {
+              "value": {
+                "value": "@pipeline().parameters.p_ado_token",
+                "type": "Expression"
+              },
               "type": "string"
             }
           }
@@ -37,12 +40,17 @@
           "timeout": "0.12:00:00",
           "retry": 0,
           "retryIntervalInSeconds": 30,
-          "secureInput": false,
-          "secureOutput": false
+          "secureInput": true,
+          "secureOutput": true
         },
         "name": "run_dbt",
         "dependsOn": []
       }
-    ]
+    ],
+    "parameters": {
+      "p_ado_token": {
+        "type": "string"
+      }
+    }
   }
 }

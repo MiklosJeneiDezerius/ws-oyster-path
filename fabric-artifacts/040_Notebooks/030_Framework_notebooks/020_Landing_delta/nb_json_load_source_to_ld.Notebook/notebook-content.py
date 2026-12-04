@@ -33,8 +33,8 @@ p_debug = 0
 # MARKDOWN ********************
 
 # # Oyster Core nested JSON to Delta
-# flatten() combines the per-account arrays and explode() emits one row per
-# transaction. The resulting Delta table uses the CSV loader's core schema.
+# Only raw batches through p_load_date are included. flatten() combines the
+# per-account arrays and explode() emits one row per transaction.
 
 # CELL ********************
 
@@ -47,6 +47,25 @@ from datetime import datetime
 from pyspark.sql import Window
 from pyspark.sql.functions import col, current_timestamp, desc, explode, flatten, lit, row_number
 from pyspark.sql.types import ArrayType, StringType, StructField, StructType
+
+
+def filter_source_files_by_date(source_files, load_date):
+    eligible_files = []
+    for path in source_files:
+        match = re.search(r"/(\d{8}_\d{6}|\d{14}|\d{8})/[^/]+$", path)
+        if not match:
+            raise ValueError(f"Missing source batch timestamp in {path}")
+        timestamp_text = match.group(1)
+        timestamp_format = (
+            "%Y%m%d_%H%M%S" if "_" in timestamp_text
+            else "%Y%m%d%H%M%S" if len(timestamp_text) == 14
+            else "%Y%m%d"
+        )
+        batch_timestamp = datetime.strptime(timestamp_text, timestamp_format)
+        if batch_timestamp.date() <= load_date.date():
+            eligible_files.append((path, batch_timestamp))
+    return eligible_files
+
 
 required_columns = ["TransactionID", "AccountID", "Amount", "Timestamp"]
 if p_in_table_name != "Transaction_Ledger":
@@ -63,18 +82,15 @@ source_files = glob.glob(pattern, recursive=True)
 if not source_files:
     raise FileNotFoundError(f"No JSON files match {pattern}")
 
-envelopes = []
-for path in source_files:
-    match = re.search(r"/(\d{8}_\d{6}|\d{14}|\d{8})/[^/]+$", path)
-    if not match:
-        raise ValueError(f"Missing source batch timestamp in {path}")
-    timestamp_text = match.group(1)
-    timestamp_format = (
-        "%Y%m%d_%H%M%S" if "_" in timestamp_text
-        else "%Y%m%d%H%M%S" if len(timestamp_text) == 14
-        else "%Y%m%d"
+eligible_source_files = filter_source_files_by_date(source_files, valid_date)
+if not eligible_source_files:
+    raise FileNotFoundError(
+        f"No JSON files match Transaction_Ledger on or before {valid_date:%Y%m%d}"
     )
-    source_timestamp = datetime.strptime(timestamp_text, timestamp_format).isoformat(sep=" ")
+
+envelopes = []
+for path, batch_timestamp in eligible_source_files:
+    source_timestamp = batch_timestamp.isoformat(sep=" ")
     normalized_batches = []
     try:
         with open(path, "r", encoding="utf-8-sig") as json_file:

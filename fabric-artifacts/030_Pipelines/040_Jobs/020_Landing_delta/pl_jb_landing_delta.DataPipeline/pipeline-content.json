@@ -73,43 +73,120 @@
           },
           "activities": [
             {
-              "type": "TridentNotebook",
+              "type": "Switch",
               "typeProperties": {
-                "notebookId": "0ffc4433-cfb2-af0b-4c3f-e69c730f3dc7",
-                "workspaceId": "00000000-0000-0000-0000-000000000000",
-                "parameters": {
-                  "p_load_date": {
-                    "value": {
-                      "value": "@variables('v_load_date')",
-                      "type": "Expression"
-                    },
-                    "type": "string"
+                "expression": {
+                  "value": "@toLower(trim(item().type))",
+                  "type": "Expression"
+                },
+                "cases": [
+                  {
+                    "value": "csv",
+                    "activities": [
+                      {
+                        "type": "TridentNotebook",
+                        "typeProperties": {
+                          "notebookId": "0ffc4433-cfb2-af0b-4c3f-e69c730f3dc7",
+                          "workspaceId": "00000000-0000-0000-0000-000000000000",
+                          "parameters": {
+                            "p_load_date": {
+                              "value": {
+                                "value": "@variables('v_load_date')",
+                                "type": "Expression"
+                              },
+                              "type": "string"
+                            },
+                            "p_root_path": {
+                              "value": "Files/oyster/landing_raw",
+                              "type": "string"
+                            },
+                            "p_in_table_name": {
+                              "value": {
+                                "value": "@item().source_object_name",
+                                "type": "Expression"
+                              },
+                              "type": "string"
+                            },
+                            "p_debug": {
+                              "value": "0",
+                              "type": "int"
+                            }
+                          }
+                        },
+                        "policy": {
+                          "timeout": "0.12:00:00",
+                          "retry": 0,
+                          "retryIntervalInSeconds": 30,
+                          "secureInput": false,
+                          "secureOutput": false
+                        },
+                        "name": "nb_csv_load_source_to_ld",
+                        "dependsOn": []
+                      }
+                    ]
                   },
-                  "p_root_path": {
-                    "value": "Files/oyster/landing_raw",
-                    "type": "string"
-                  },
-                  "p_in_table_name": {
-                    "value": {
-                      "value": "@item().source_object_name",
-                      "type": "Expression"
-                    },
-                    "type": "string"
-                  },
-                  "p_debug": {
-                    "value": "0",
-                    "type": "int"
+                  {
+                    "value": "json",
+                    "activities": [
+                      {
+                        "type": "TridentNotebook",
+                        "typeProperties": {
+                          "notebookId": "d7cffd77-c81a-aba4-487b-1656b3a1ed2b",
+                          "workspaceId": "00000000-0000-0000-0000-000000000000",
+                          "parameters": {
+                            "p_load_date": {
+                              "value": {
+                                "value": "@variables('v_load_date')",
+                                "type": "Expression"
+                              },
+                              "type": "string"
+                            },
+                            "p_root_path": {
+                              "value": "Files/oyster/landing_raw",
+                              "type": "string"
+                            },
+                            "p_in_table_name": {
+                              "value": {
+                                "value": "@item().source_object_name",
+                                "type": "Expression"
+                              },
+                              "type": "string"
+                            },
+                            "p_debug": {
+                              "value": "0",
+                              "type": "int"
+                            }
+                          }
+                        },
+                        "policy": {
+                          "timeout": "0.12:00:00",
+                          "retry": 0,
+                          "retryIntervalInSeconds": 30,
+                          "secureInput": false,
+                          "secureOutput": false
+                        },
+                        "name": "nb_json_load_source_to_ld",
+                        "dependsOn": []
+                      }
+                    ]
                   }
-                }
+                ],
+                "defaultActivities": [
+                  {
+                    "type": "Fail",
+                    "typeProperties": {
+                      "errorCode": "UNSUPPORTED_SOURCE_TYPE",
+                      "message": {
+                        "value": "@concat('Unsupported type ''', item().type, ''' for ', item().source_object_name)",
+                        "type": "Expression"
+                      }
+                    },
+                    "name": "Fail - unknown type",
+                    "dependsOn": []
+                  }
+                ]
               },
-              "policy": {
-                "timeout": "0.12:00:00",
-                "retry": 0,
-                "retryIntervalInSeconds": 30,
-                "secureInput": false,
-                "secureOutput": false
-              },
-              "name": "nb_ProcessDeltaTable",
+              "name": "sw_FileType",
               "dependsOn": []
             }
           ]

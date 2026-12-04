@@ -60,7 +60,12 @@
       {
         "type": "InvokePipeline",
         "typeProperties": {
-          "parameters": {},
+          "parameters": {
+            "p_ado_token": {
+              "value": "@pipeline().parameters.p_ado_token",
+              "type": "Expression"
+            }
+          },
           "waitOnCompletion": true,
           "workspaceId": "00000000-0000-0000-0000-000000000000",
           "pipelineId": "f3cf59a1-9aa5-4b8c-a887-bda4888c908d",
@@ -73,8 +78,8 @@
           "timeout": "0.12:00:00",
           "retry": 0,
           "retryIntervalInSeconds": 30,
-          "secureInput": false,
-          "secureOutput": false
+          "secureInput": true,
+          "secureOutput": true
         },
         "name": "DW create and load",
         "dependsOn": [
@@ -120,6 +125,9 @@
       "num_customers": {
         "type": "int",
         "defaultValue": 83
+      },
+      "p_ado_token": {
+        "type": "string"
       }
     }
   }

@@ -47,7 +47,7 @@ p_debug = 0
 # MARKDOWN ********************
 
 # # Oyster Core raw to Delta
-# Rebuild each configured table from all raw batches, selecting the latest row per business key.
+# Rebuild each configured table from raw batches through p_load_date, selecting the latest row per business key.
 # This is idempotent for repeated runs and does not lose older ledger transactions.
 # Only the four core entities are accepted. Missing files or invalid CSV data fail the activity.
 
@@ -70,6 +70,26 @@ core_tables = {
         "TransactionID", ["TransactionID", "AccountID", "Amount", "Timestamp"],
     ),
 }
+
+
+def filter_source_files_by_date(source_files, load_date):
+    eligible_files = []
+    for path, content in source_files:
+        match = re.search(r"/(\d{8}_\d{6}|\d{14}|\d{8})/[^/]+$", path)
+        if not match:
+            raise ValueError(f"Missing source batch timestamp in {path}")
+        timestamp_text = match.group(1)
+        timestamp_format = (
+            "%Y%m%d_%H%M%S" if "_" in timestamp_text
+            else "%Y%m%d%H%M%S" if len(timestamp_text) == 14
+            else "%Y%m%d"
+        )
+        batch_timestamp = datetime.strptime(timestamp_text, timestamp_format)
+        if batch_timestamp.date() <= load_date.date():
+            eligible_files.append((path, content, batch_timestamp))
+    return eligible_files
+
+
 if p_in_table_name not in core_tables:
     raise ValueError(f"Unsupported core table: {p_in_table_name}")
 if not p_root_path:
@@ -81,18 +101,15 @@ source_files = spark.sparkContext.binaryFiles(pattern).collect()
 if not source_files:
     raise FileNotFoundError(f"No raw files match {pattern}")
 
-rows = []
-for path, content in source_files:
-    match = re.search(r"/(\d{8}_\d{6}|\d{14}|\d{8})/[^/]+$", path)
-    if not match:
-        raise ValueError(f"Missing source batch timestamp in {path}")
-    timestamp_text = match.group(1)
-    timestamp_format = (
-        "%Y%m%d_%H%M%S" if "_" in timestamp_text
-        else "%Y%m%d%H%M%S" if len(timestamp_text) == 14
-        else "%Y%m%d"
+eligible_source_files = filter_source_files_by_date(source_files, valid_date)
+if not eligible_source_files:
+    raise FileNotFoundError(
+        f"No raw files match {p_in_table_name} on or before {valid_date:%Y%m%d}"
     )
-    source_timestamp = datetime.strptime(timestamp_text, timestamp_format).isoformat(sep=" ")
+
+rows = []
+for path, content, batch_timestamp in eligible_source_files:
+    source_timestamp = batch_timestamp.isoformat(sep=" ")
     encoding = "utf-16" if content.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
     reader = csv.DictReader(StringIO(content.decode(encoding)), strict=True)
     if not reader.fieldnames or len(reader.fieldnames) != len(set(reader.fieldnames)):
@@ -109,7 +126,7 @@ for path, content in source_files:
             [row[name] for name in required_columns] + [source_timestamp, path, str(line_number)]
         )
 if not rows:
-    raise ValueError(f"No data rows found for {p_in_table_name}")
+    raise ValueError(f"No data rows found for {p_in_table_name} on or before {valid_date:%Y%m%d}")
 
 schema = StructType([
     StructField(name, StringType(), False)

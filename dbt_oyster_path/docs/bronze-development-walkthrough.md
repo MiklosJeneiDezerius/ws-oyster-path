@@ -1,5 +1,250 @@
 # Step-by-step tutorial: build the Oyster data platform iteratively
 
+> **Current implementation:** use the implementation guide immediately below.
+> The longer tutorial retained after it is a historical teaching appendix, not
+> a specification or executable deployment procedure for this repository.
+> Its proposed code, object names, links, commands, results, and decisions may
+> no longer exist or apply. The actual repository files are authoritative.
+
+## Current implementation guide
+
+### 1. Generate raw data
+
+The checked-in generator
+[nb_generate_deterministic_sample_data](../../fabric-artifacts/040_Notebooks/030_Framework_notebooks/010_Landing_raw/nb_generate_deterministic_sample_data.Notebook/notebook-content.py)
+creates Customer, Account, DebitCard and Transaction_Ledger CSV files in a
+timestamped directory under `Files/oyster/landing_raw`. It also creates a nested
+JSON version of Transaction_Ledger. It does not generate customer addresses.
+The default is 83 customers; the master and raw child pipelines expose
+`num_customers`.
+
+### 2. Load Landing Delta
+
+The [Landing pipeline](../../fabric-artifacts/030_Pipelines/040_Jobs/020_Landing_delta/pl_jb_landing_delta.DataPipeline/pipeline-content.json)
+reads `Files/config/oyster_path_core/load_config.csv`, filters for active
+Delta entries, and calls the CSV notebook for each selected entity, with a
+parallelism of two. It sets `p_load_date` from the parameter or the current
+Central European date. The CSV and JSON loaders treat it as an inclusive batch
+date cutoff: they rebuild each selected table from all matching raw batches up
+to and including that date. A historical date therefore recreates the source
+state as of that day; future batches are ignored.
+
+[nb_csv_load_source_to_ld](../../fabric-artifacts/040_Notebooks/030_Framework_notebooks/020_Landing_delta/nb_csv_load_source_to_ld.Notebook/notebook-content.py)
+supports the four core entities. It reads matching CSV files from raw batch
+folders through `p_load_date`, validates their required headers and business keys, and overwrites
+each Delta table with the latest row per business key. Ordering uses the batch
+timestamp, source filename and row number. Required business columns remain
+strings in Landing; extra CSV columns are not propagated. This is not a
+single-batch, all-entities atomic load. Rows absent from a later file can remain
+because older raw files are included.
+
+The separate
+[JSON loader](../../fabric-artifacts/040_Notebooks/030_Framework_notebooks/020_Landing_delta/nb_json_load_source_to_ld.Notebook/notebook-content.py)
+supports Transaction_Ledger. The checked-in Landing pipeline references the
+CSV loader, not the JSON loader. Neither checked-in loader adds an address
+source to the core pipeline.
+
+### 3. Configure and run dbt
+
+The project is [dbt_oyster_demo_test_core](../dbt_project.yml), in the
+`dbt_oyster_path` directory. [profiles.yml](../profiles.yml) defines a `dev`
+Fabric target using CLI authentication, ODBC Driver 18, the `oystr` target
+schema, and `DBT_SERVER` / `DBT_DATABASE` overrides. The default Warehouse is
+`dw_oyster_path`; source definitions default to `lh_oyster_path.dbo` and use
+`DBT_SOURCE_DATABASE` when overridden. Configure access and sign in using the
+organization's approved process before executing commands. These local
+commands assume the existing virtual environment is active:
+
+```powershell
+Set-Location dbt_oyster_path
+dbt debug --profiles-dir .
+dbt parse --profiles-dir .
+dbt build --profiles-dir .
+```
+
+The source YAML registers Customer, Account, DebitCard, and Transaction Ledger.
+The address source, model and history snapshot are disabled by default. Enable
+them only after a complete address source is independently landed, by adding
+`--vars '{include_address: true}'` to every relevant command; its physical
+table can be overridden with `DBT_ADDRESS_TABLE`.
+
+### 4. Bronze: current state and observed history
+
+The five models in [models/010_bronze](../models/010_bronze) are tables, not
+an incremental transaction ledger. They cast the current Landing values and
+add the dbt invocation ID and Warehouse observation time. There is one
+check-strategy history snapshot per Bronze model in [snapshots](../snapshots),
+including `b_oys_transaction_history`; the address pair is optional. Snapshots
+invalidate missing keys. They observe changes between successful runs, not
+every source change, and their initial run cannot reconstruct earlier history.
+
+The additional `ldh_oys_customer` and `ldh_oys_debitcard` snapshots derive
+customer and card histories from current Bronze snapshot versions. When
+addresses are enabled, the customer snapshot selects the highest address ID
+per customer and type, formats the address and tracks changes to it. When
+addresses are disabled, it retains previously observed address values where
+the existing snapshot supports them. See the snapshot SQL for its exact rules.
+
+### 5. Silver and Gold
+
+The [Silver models](../models/020_silver) contain `s_dim_customer`,
+`s_dim_card`, `s_dim_account`, `s_dim_date`, and `s_fct_transaction`. Customer
+and card versions use their respective `ldh` snapshots; their first version is
+extended back to 1900-01-01 as an explicit demo assumption. The account model
+is current-state, not an account SCD2. The transaction fact reads current
+Bronze transactions, requires matching account and customer versions, and uses
+`UNASSIGNED` when no card version matches. Consequently, unmatched account or
+customer records can be excluded; use the count reconciliation tests to detect
+this. The date dimension covers 2015-01-01 through 2035-12-31. There is no
+separate time dimension or customer/account Unknown member.
+
+The [Gold models](../models/030_gold) contain `ga_dim_customer`,
+`ga_dim_account`, `g_dim_date`, and `g_fct_periodic_spend_snapshot`. The last
+model produces account/day results from 2025-01-01 through the current date,
+subject to the date dimension's 2035-12-31 limit, with 29 preceding warm-up
+days for rolling 30-day spend. Its demo thresholds
+are 2,000 for Gold and 5,000 for Platinum. The customer lookup uses the last
+known version before the end of the snapshot day. These are demo rules, not
+verified source-effective history or production policy.
+
+The project configures Bronze, Silver and Gold models as tables using custom
+schemas `core_bronze`, `core_silver`, and `core_gold`; the DQ model is a view
+and test failures are stored under the configured DQ schema. Actual physical
+schema names depend on dbt and adapter schema naming. Generic tests are in
+[core_schema.yml](../models/core_schema.yml), and singular reconciliation tests
+are in [tests](../tests). To build one layer with its dependencies and avoid
+selecting tests whose other parents are outside that graph:
+
+```powershell
+dbt build --profiles-dir . --select +path:models/020_silver --indirect-selection cautious
+dbt build --profiles-dir . --select +path:models/030_gold --indirect-selection cautious
+```
+
+### 6. Pipeline and reporting artifacts
+
+The checked-in [master pipeline](../../fabric-artifacts/030_Pipelines/020_Flows/pl_fl_master.DataPipeline/pipeline-content.json)
+orders Generate Data, Load Delta, DW create and load, and semantic-model
+refresh on success. The DW child references
+[nb_run_dbt](../../fabric-artifacts/040_Notebooks/030_Framework_notebooks/040_dbt/nb_run_dbt.Notebook/notebook-content.py).
+Despite its Git-related parameter names and notebook description, the current
+notebook extracts `/lakehouse/default/Files/dbt/oyster-path-core-dbt.zip`; it
+does not clone the `repo_url` or use `branch` / `dbt_subfolder` to select the
+project. The ZIP must contain the intended project and profile. The notebook
+uses a Fabric SQL token, runs `dbt debug` and the requested command, and retries
+failed or skipped nodes once after a failed command.
+
+The repository contains a [report definition](../../fabric-artifacts/030_Reports/rpt_oyster_core.Report/definition.pbir)
+and [semantic model definition](../../fabric-artifacts/sm_reporting.SemanticModel/definition.pbism),
+as well as a semantic-model refresh pipeline. Their presence in source control
+does not prove deployment, connections, refresh success or current live data.
+Pipeline and artifact identifiers, the Lakehouse ZIP, source data, permissions,
+and the refresh connection must be verified in the target Fabric workspace.
+
+### 7. Hands-on: row-level security for account reporting
+
+This exercise applies RLS to the existing account-spend semantic model. The
+model contains `ga_dim_account` and `g_fct_periodic_spend_snapshot`, joined by
+`AccountSK`. It has no region or user-to-account access table, so the first
+version splits accounts by the parity of `AccountID`. This is a demonstration
+rule only; do not use it as a production authorization policy.
+
+#### Prerequisites
+
+- A development copy of the `sm_reporting` semantic model and its report in an
+  authorized Fabric workspace, or an editable local copy opened in Power BI
+  Desktop.
+- Permission to edit the semantic model and publish the development copy.
+- Two test identities that can be assigned to semantic-model roles. Use
+  organization-approved test accounts; do not put real user details in source
+  control.
+
+The checked-in definitions are not proof that the model is deployed or
+connected. Verify the workspace, source binding and a successful refresh before
+starting. Keep this exercise in development until the role behavior and user
+assignments have been tested.
+
+#### Create and test static roles
+
+1. Open the development semantic model. Confirm that `ga_dim_account[AccountID]`
+  and the `g_fct_periodic_spend_snapshot` measures are available.
+2. In the report, create a temporary page with a table visual containing
+  `ga_dim_account[AccountID]`, `ga_dim_account[CardTier]`, and the `[Total
+  Spend]` measure. Add `[Total Accounts]` as a card. Use account fields only
+  for this exercise.
+3. Open **Manage roles** in the semantic-model editor and create a role named
+  `RLS_Even_Accounts`.
+4. Add a table filter to `ga_dim_account` with this DAX expression:
+
+  ```DAX
+  MOD ( 'ga_dim_account'[AccountID], 2 ) = 0
+  ```
+
+5. Create a second role named `RLS_Odd_Accounts` with this filter:
+
+  ```DAX
+  MOD ( 'ga_dim_account'[AccountID], 2 ) = 1
+  ```
+
+6. Save the model. Use **View as** to test each role. The table visual should
+  show only even or odd account IDs, respectively, and the spend measures
+  should change with the visible accounts. Check that the two account sets do
+  not overlap and together cover the unfiltered account set.
+7. Publish the development model. In the Fabric or Power BI service, open the
+  semantic model's security settings and assign one test identity to each
+  role. Test using those identities, not only **View as**.
+8. Give report consumers Viewer access through the workspace or an app. RLS is
+  not enforced for workspace Admin, Member or Contributor roles. Confirm that
+  each test identity sees only its expected accounts in the published report.
+9. Review every report page and any export or drill-through workflow in scope.
+  This model also contains a customer dimension that is not filtered by the
+  account relationship in the reverse direction. Do not expose customer
+  dimension fields under this account-only rule; customer-level restrictions
+  need their own tested security rule or a model designed for that purpose.
+10. Remove the test role assignments and temporary report page when the
+   exercise is complete, or keep them only in the isolated training workspace.
+
+#### Optional extension: dynamic user-to-account access
+
+Replace the parity demonstration with an access table maintained in a secured
+source, for example `rls_account_access` with `user_principal_name` and
+`account_id` columns. Add that table to the semantic model, populate it with
+approved test identities and account IDs, then apply this filter to
+`ga_dim_account` in a role named `RLS_User_Accounts`:
+
+```DAX
+CONTAINS (
+   rls_account_access,
+   rls_account_access[user_principal_name], USERPRINCIPALNAME (),
+   rls_account_access[account_id], 'ga_dim_account'[AccountID]
+)
+```
+
+Match the stored identity to the value returned by `USERPRINCIPALNAME()` in
+the target service, and verify that users with no matching access-table rows
+see no accounts. Keep the access table restricted to model administrators; do
+not treat hidden report fields or visual filters as security controls. If the
+report needs customer-level access, extend and test the security design for
+both account and customer fields before publishing it to consumers.
+
+### Verification boundary
+
+Local `dbt parse` and node selection check project configuration and lineage;
+they do not execute SQL or prove a Fabric build, historical row counts, report
+bindings, refresh, or pipeline success. Run the build and data tests in an
+authorized target environment and record fresh evidence before release.
+
+---
+
+## Historical teaching appendix
+
+The material below is retained for its original educational and historical
+context. It describes earlier or proposed designs, including a latest-batch
+loader, a five-entity generator, an incremental ledger, separate staging,
+account SCD2 and a time dimension. Those descriptions, example SQL, commands,
+relative links, historical counts and acceptance claims must not be used as
+instructions for the current implementation. Consult the current guide above
+and the checked-in source files instead.
+
 This guide establishes the data model and Fabric prerequisites, follows Day 3
 extraction, then reconstructs our development from dbt setup to the current
 Bronze implementation. It is a teaching sequence, not a verbatim transcript:
@@ -8,22 +253,20 @@ gives an acceptance check. Applying the same pattern to all tables counts as
 one iteration, not five.
 
 **Scope:** raw-file generation and extraction orchestration, Fabric Lakehouse
-landing tables, four Warehouse SCD2 snapshots, and
-one append-only incremental transaction ledger, and the iterative Silver
-extension. BIS has shared configuration and typed staging tables;
-its customer, account, and debit-card SCD2 dimensions are implemented.
-Date/time dimensions, explicit customer/account Unknown members, and the
-transaction star fact with validation tests are also implemented. The Gold
-consumer models and account-tier daily snapshot are implemented and built in
-development.
+landing tables, and the iterative development of the Warehouse layers. The
+current dbt project uses Bronze, Silver, and Gold model folders; Silver reads
+Bronze models and snapshots directly. Bronze models rebuild current-state
+tables and have corresponding history snapshots, including the transaction
+snapshot; the address model and snapshot are optional. The historical
+development steps below include earlier designs, including an incremental
+ledger, and run results which do not establish the current implementation's
+status.
 
-**Pending deployment:** BIS was changed from views to tables in project
-configuration to align with the solution design. Historical Fabric build and
-test results below were obtained before this change and do not validate the
-conversion. Do not publish until the view-to-table migration and a full ordered
-BIS/Silver build with tests have been approved and verified in Fabric.
+**Deployment:** verify the current project configuration and run the complete
+ordered build and tests in the intended Fabric environment before publishing.
+Historical results below do not validate the current implementation.
 
-**Historical status before the pending BIS change:** the development stack
+**Historical status:** the development stack
 was built and tested end to end. Landing
 holds the complete `2026-11-18 09:33:59` batch, loaded by the master pipeline
 in Iteration 63 (102 customers, 194 addresses, 102 accounts, 102 debit cards,
@@ -59,8 +302,8 @@ evidence remain traceable. The development path is:
 | Load Landing | Read one entity, select one batch, generalize, add validation and metadata | Create and test the Landing child pipeline after the complete loader passes (L1-L2) |
 | Establish dbt | Environment, project, connection, schema naming | Keep dbt commands manual while their behavior is being developed |
 | Describe sources | Register tables only, then fields/descriptions, then types, then tests | The Landing child supplies these physical tables; source YAML does not create them |
-| Preserve Bronze history | One snapshot, shared history settings, remaining snapshots, append-only ledger, tests | Prove baseline and repeat runs before scheduling writes |
-| Derive Silver and Gold | Typed staging, validation, temporal dimensions, facts, consumer projections | Continue using tested manual acceptance commands |
+| Preserve Bronze history | Current-state tables, check-strategy snapshots, and tests | Prove baseline and repeat runs before scheduling writes |
+| Derive Silver and Gold | Dimensions, transaction fact, and consumer projections | Continue using tested manual acceptance commands |
 | Operationalize | Reconcile the build, configure serial execution, wrap dbt in a notebook | Add the DW child and master only after their dependencies pass (O1-O4) |
 | Consume and release | Validate semantic measures, report, PR checks, stage bindings, approvals | Semantic refresh and production automation remain explicitly gated follow-ups |
 
@@ -155,14 +398,14 @@ CSV deliveries in Files/landing/oyster/<UTC batch folder>
     -> Spark loader: latest selected batch, all business values as strings
     -> lh_oyster_path.dbo.ld_oys_*
     -> dbt running against dw_oyster_path
-         -> dev_bronze.b_oys_customer             snapshot
-         -> dev_bronze.b_oys_customer_address     snapshot
-         -> dev_bronze.b_oys_account              snapshot
-         -> dev_bronze.b_oys_debitcard            snapshot
-         -> dev_bronze.b_oys_transaction_ledger  incremental append
+         -> Bronze current-state tables and history snapshots
+         -> customer and card snapshots
+         -> Silver dimensions and transaction fact
+         -> Gold dimensions and daily account spend snapshot
 ```
 
-In this exercise, “Bronze” means the Warehouse history layer after landing.
+In this exercise, “Bronze” means the Warehouse current-state and snapshot
+history layer after landing. The address source is optional in dbt.
 Other medallion implementations call the raw landed data Bronze. Agree on the
 meaning rather than assuming the layer name defines storage semantics.
 
@@ -1577,8 +1820,11 @@ git log -1 --oneline
 code .
 ```
 
-If you do not have a local checkout, clone the branch into an unused directory
-instead:
+If you do not have a local checkout, you can connect to the repository from
+VS Code: open the Command Palette with **Ctrl+Shift+P**, run **Git: Clone**,
+and enter the Azure Repos URL below. Select the branch when prompted and open
+the cloned repository folder. Alternatively, clone the branch into an unused
+directory from the terminal:
 
 ```powershell
 Set-Location 'C:\munka\VSCode\Projects'
@@ -1704,6 +1950,16 @@ the executable used for every local dbt check and mirrored by the runner.
 ```powershell
 python -m venv .venv
 ```
+
+Before installing dbt, check which `dbt-core` versions are available from the
+configured package index:
+
+```powershell
+python -m pip index versions dbt-core
+```
+
+This lists available versions; it does not install dbt. Choose and pin a
+version compatible with the Fabric adapter before installing.
 
 Use the environment's executable explicitly; activation is optional. This avoids
 accidentally using a globally installed dbt.
@@ -3111,6 +3367,16 @@ these instructions.
 
 ## Part X. Build the Silver Kimball star incrementally
 
+**Current implementation versus historical design:** the iterations in this
+part retain earlier modelling ideas and examples for teaching. They are not a
+description of the current dbt graph: there are no separate staging or
+intermediate models. The implemented Silver models are in `models/020_silver`;
+customer and card versions come from `ldh_oys_customer` and `ldh_oys_debitcard`,
+the account is current-state, and the transaction fact reads Bronze directly.
+Refer to those files and `models/core_schema.yml` for actual SQL and tests.
+Historical snippets using staging aliases or hypothetical macros are not
+drop-in code or evidence that those resources exist.
+
 **Approved direction:** preserve the existing Bronze history and derive
 business SCD2 dimension versions from it. Do not add a second snapshot layer
 over current state or remove the Bronze snapshots.
@@ -3141,24 +3407,20 @@ consistent before models are added; repeated model-level settings would drift.
 **When and why used:** after Bronze acceptance, configure the folder used by
 all typed staging, intermediate tables, dimensions, and facts developed next.
 
-Under `models.dbt_oyster_path` in the project configuration, preserve the
-existing example settings and configure BIS and Silver:
+Under `models.dbt_oyster_demo_test_core` in the project configuration, configure
+the existing Silver folder:
 
 ```yaml
-    015_BIS:
-      +schema: silver
-      +materialized: table
-    020_Silver:
-      +schema: silver
+    "020_silver":
+      +schema: core_silver
       +materialized: table
 ```
 
-**Why:** BIS models under `models/015_BIS` use tables in the Silver schema;
-models under `models/020_Silver` use the same schema with table materialization.
-This is one shared change, not one change per future dimension.
+**Why:** models under `models/020_silver` share the same schema configuration
+and table materialization. No separate staging model folder is configured.
 
-The existing environment schema macro resolves `dev_silver` for dev and `silver`
-for prod. The configuration alone creates neither a schema nor tables.
+The target schema and dbt schema naming rules determine the final schema name.
+The configuration alone creates neither a schema nor tables.
 
 **Initial materialization decision:** rebuild derived Silver tables from retained
 Bronze history rather than introducing another incremental state machine.
@@ -3208,7 +3470,7 @@ is added. It does not verify physical Warehouse creation or SQL execution.
 - Building Silver SCD2 from Bronze must preserve changes between Silver runs,
   not merely compare the latest current rows.
 
-### Iteration 41. Add typed staging tables for all five Bronze entities
+### Iteration 41. Consider typed staging for all five Bronze entities
 
 **Goal:** rename, normalize, and type each Bronze entity without losing history.
 
@@ -3218,25 +3480,25 @@ must remain available to explain failed casts or key normalization.
 **When and why used:** after Silver configuration, add these reusable tables
 before joins; the next iteration validates their conversion and history contracts.
 
-**Change:** create five models under `models/015_BIS/staging`, with descriptions
-in [the staging YAML](../models/015_BIS/staging/_silver__staging.yml):
+**Historical design:** consider these five typed projections. The current
+project does not materialize separate staging models: use the existing Bronze
+models and the relevant Silver CTEs instead.
 
 | Model | Typed/normalized business fields |
 |---|---|
-| [bis_dim_customer_staging](../models/015_BIS/staging/bis_dim_customer_staging.sql) | customer_id, first_name, last_name |
-| [bis_dim_customer_address_staging](../models/015_BIS/staging/bis_dim_customer_address_staging.sql) | address_id, customer_id, address_type, country, postal_code, city, street, house_number |
-| [bis_dim_account_staging](../models/015_BIS/staging/bis_dim_account_staging.sql) | account_id, customer_id, balance |
-| [bis_dim_debitcard_staging](../models/015_BIS/staging/bis_dim_debitcard_staging.sql) | card_id, account_id, card_tier, is_active |
-| [bis_fct_transaction_staging](../models/015_BIS/staging/bis_fct_transaction_staging.sql) | transaction_id, account_id, amount, transaction_timestamp |
+| Customer projection | customer_id, first_name, last_name |
+| Customer address projection | address_id, customer_id, address_type, country, postal_code, city, street, house_number |
+| Account projection | account_id, customer_id, balance |
+| Debit card projection | card_id, account_id, card_tier, is_active |
+| Transaction projection | transaction_id, account_id, amount, transaction_timestamp |
 
 This is one iteration because all five apply the same staging responsibility:
 rename, normalize, convert, and preserve lineage without joining or filtering.
-The shared folder configuration creates tables in `dev_silver` for dev.
+These are conceptual responsibilities, not additional tables in this project.
 
 #### Why staging tables instead of going directly to dimensions?
 
-These are **persisted tables**. They separate two
-responsibilities:
+Persisted staging tables would separate two responsibilities:
 
 1. **Staging:** clean and type individual Bronze entities while preserving their
    history and lineage.
@@ -3245,7 +3507,7 @@ responsibilities:
 
 ```text
 Bronze account history
-    -> staging table: trim IDs, convert Balance, preserve every version
+  -> optional staging projection: trim IDs, convert Balance, preserve versions
     -> Silver dimension: determine descriptive SCD2 versions
 ```
 
@@ -3264,15 +3526,18 @@ later Bronze changes. Rebuild them in dependency order after Bronze updates
 and before downstream models or tests; do not treat stale tables as current.
 
 **Decision point:** Kimball and SCD2 do not require staging tables. These
-reusable tables follow the solution design's BIS materialization; they are
-not a prerequisite for historization.
+reusable tables are one possible design, not a prerequisite for historization;
+the current project does not create them.
 
 **IDs remain text:** use `nullif(trim(CustomerID), '')`, not a numeric cast.
 Leading zeros can be meaningful. Preserve the original value as
 `customer_id_raw` (and equivalent raw columns for every key/reference).
 Trimming can collapse distinct raw keys; validation is required before joins.
 
-**Example: the complete transaction staging projection**
+**Historical example: a transaction staging projection**
+
+This example assumes the earlier landing and ledger columns; it is not the
+current Bronze SQL. See `models/010_bronze/b_oys_transaction.sql` for that SQL.
 
 ```sql
 select
@@ -3328,18 +3593,17 @@ lineage identifiers, not yet Silver dimension surrogate keys.
 
 ```powershell
 ..\.venv\Scripts\dbt.exe parse --profiles-dir .
-..\.venv\Scripts\dbt.exe ls --select path:models/015_BIS/staging --resource-type model --profiles-dir .
+..\.venv\Scripts\dbt.exe ls --select path:models/020_silver --resource-type model --profiles-dir .
 ```
 
 On an authenticated, approved network, after Bronze exists:
 
 ```powershell
-..\.venv\Scripts\dbt.exe run --select path:models/015_BIS/staging --profiles-dir .
+..\.venv\Scripts\dbt.exe build --select +path:models/020_silver --indirect-selection cautious --profiles-dir .
 ```
 
-**Expected:** five tables, with the same row counts as their Bronze inputs.
-Table creation and parsing do not prove valid conversions. These tables are
-inspectable preparation, not approved inputs to a published star yet.
+**Expected:** the existing Silver models and selected upstream dependencies are
+built and tested. Parsing alone does not prove valid conversions or data quality.
 
 ### Iteration 42. Validate staging before building dimensions
 
@@ -3351,9 +3615,10 @@ overlapping histories or NULL converted keys can corrupt downstream joins.
 **When and why used:** immediately after staging exists, run these gates
 before constructing dimensions or facts from its normalized values.
 
-Add these tests to [the staging YAML](../models/015_BIS/staging/_silver__staging.yml).
-This is one shared validation change across all five tables, not five separate
-modelling steps.
+These are historical proposed checks for typed projections. The current
+implemented tests are defined in [core_schema.yml](../models/core_schema.yml)
+and the project's `tests/` directory; the example checks below are not all
+implemented.
 
 | Model | Required normalized/converted columns (`not_null`) |
 |---|---|
@@ -3410,15 +3675,14 @@ does not prove that distinct raw keys with disjoint intervals identify the same
 business entity. Missing timestamps are handled by the separate `not_null`
 tests. Decimal rounding/scale checks and relationship rules remain future work.
 
-Run after Bronze and the five staging tables are rebuilt:
+To inspect the current Silver tests after its dependencies have been built:
 
 ```powershell
-..\.venv\Scripts\dbt.exe test --select path:models/015_BIS/staging assert_staging_history_intervals --profiles-dir .
+..\.venv\Scripts\dbt.exe ls --select +path:models/020_silver --resource-type test --indirect-selection cautious --profiles-dir .
 ```
 
-**Expected:** 36 Silver staging tests pass (35 generic tests and one interval
-test). Severity defaults to `error`. Stop on failure before building dimensions.
-Parsing or test discovery is not evidence that these data checks passed live.
+Test discovery is not evidence that data checks passed live. Execute the
+current build and tests in the intended environment and stop on failure.
 
 ### Iteration 43. Establish the address contract before denormalization
 
@@ -3481,11 +3745,13 @@ customer referential integrity. The separate interval/not-null tests still
 validate basic history integrity and required fields.
 
 ```powershell
-..\.venv\Scripts\dbt.exe test --select path:models/015_BIS/staging assert_staging_history_intervals assert_customer_address_type_intervals --profiles-dir .
+..\.venv\Scripts\dbt.exe ls --select +s_dim_customer --resource-type test --indirect-selection cautious --profiles-dir .
 ```
 
-**Expected:** 38 Silver staging tests pass, including the two new contract
-checks. Stop on failure; never resolve ambiguity by taking an arbitrary address.
+The command lists current customer-lineage tests; it does not implement the
+historical interval checks above. The current customer snapshot selects the
+highest address ID for each customer and address type; review that demo rule
+against the source's business contract.
 
 **Next dimension algorithm:** combine customer and address interval boundaries,
 resolve the three address groups at each boundary, and coalesce adjacent equal
@@ -3502,22 +3768,23 @@ timeline makes each included attribute constant within a candidate interval.
 **When and why used:** after staging/address gates pass, build and inspect
 this table before introducing attribute joins or coalescing.
 
-Create [bis_dim_customer_intervals](../models/015_BIS/intermediate/bis_dim_customer_intervals.sql)
-as a table. Before joining attributes, combine boundary dates from both histories:
+In this historical alternative, combine boundary dates from both histories.
+The following illustrative SQL assumes typed `customer_observations` and
+`address_observations` CTEs; these are not separate dbt models:
 
 ```sql
 with boundaries as (
     select customer_id, observed_valid_from as boundary_at
-    from {{ ref('bis_dim_customer_staging') }}
+    from customer_observations
     union
     select customer_id, observed_valid_to
-    from {{ ref('bis_dim_customer_staging') }}
+    from customer_observations
     union
     select customer_id, observed_valid_from
-    from {{ ref('bis_dim_customer_address_staging') }}
+    from address_observations
     union
     select customer_id, observed_valid_to
-    from {{ ref('bis_dim_customer_address_staging') }}
+    from address_observations
 ),
 intervals as (
     select
@@ -3533,7 +3800,7 @@ from intervals
 where intervals.valid_to is not null
   and exists (
       select 1
-      from {{ ref('bis_dim_customer_staging') }} as customer
+      from customer_observations as customer
       where customer.customer_id = intervals.customer_id
         and intervals.valid_from >= customer.observed_valid_from
         and intervals.valid_from < customer.observed_valid_to
@@ -3558,10 +3825,10 @@ must pass. The table constructs boundaries; it does not repair invalid histories
 or choose between overlapping address versions.
 
 ```powershell
-..\.venv\Scripts\dbt.exe run --select bis_dim_customer_intervals --profiles-dir .
+..\.venv\Scripts\dbt.exe ls --select +s_dim_customer --profiles-dir .
 ```
 
-Run on the approved Fabric network after the staging tables are rebuilt.
+Inspect the existing customer lineage before a Fabric-connected build.
 Acceptance cases include simultaneous customer/address changes, address removal,
 customer coverage gaps, retained deletion periods, and separate customers.
 Local fixture verification is not a substitute for live Fabric SQL validation.
@@ -3576,13 +3843,12 @@ joins must retain missing address types without multiplying timeline rows.
 **When and why used:** after timeline acceptance, reconcile joined states
 before merging equal adjacent states into final dimension versions.
 
-Create [bis_dim_customer_states](../models/015_BIS/intermediate/bis_dim_customer_states.sql)
-as a table over the candidate timeline. Keep one state per customer and interval.
-The model uses Jinja to apply this address join identically to Permanent,
-Mailing, and Billing:
+In the historical alternative, resolve one state per customer and interval.
+The illustrative join below assumes an `address_observations` CTE and a
+candidate timeline; neither is a separate model in the current project:
 
 ```sql
-left join {{ ref('bis_dim_customer_address_staging') }} as permanent
+left join address_observations as permanent
     on permanent.customer_id = timeline.customer_id
    and permanent.address_type = 'Permanent'
    and permanent.is_deleted = 0
@@ -3629,8 +3895,7 @@ every `(customer_id, valid_from, valid_to)`, detecting lost, multiplied, extra,
 or altered intervals.
 
 ```powershell
-..\.venv\Scripts\dbt.exe run --select bis_dim_customer_states --profiles-dir .
-..\.venv\Scripts\dbt.exe test --select assert_customer_states_unique assert_customer_states_reconcile --profiles-dir .
+..\.venv\Scripts\dbt.exe build --select +s_dim_customer --indirect-selection cautious --profiles-dir .
 ```
 
 Run after upstream tables are rebuilt and their validation tests pass. Local fixtures
@@ -3752,7 +4017,7 @@ to staging observation intervals:
 
 ```sql
 {{ coalesce_observed_dimension(
-    relation=ref('bis_dim_account_staging'),
+    relation=ref('b_oys_account_history'),
     business_key='account_id',
     version_key='account_key',
     attributes=['customer_id', 'is_deleted']
@@ -3761,7 +4026,7 @@ to staging observation intervals:
 
 ```sql
 {{ coalesce_observed_dimension(
-    relation=ref('bis_dim_debitcard_staging'),
+    relation=ref('b_oys_debit_card_history'),
     business_key='card_id',
     version_key='debitcard_key',
     attributes=['account_id', 'card_tier', 'is_active', 'is_deleted']
@@ -3938,7 +4203,7 @@ The shared account/card coalescing macro accepts an optional `unknown_key`:
 
 ```sql
 {{ coalesce_observed_dimension(
-    relation=ref('bis_dim_account_staging'),
+    relation=ref('b_oys_account_history'),
     business_key='account_id',
     version_key='account_key',
     attributes=['customer_id', 'is_deleted'],
@@ -4028,7 +4293,7 @@ with account_lookup as (
         transactions.*,
         accounts.account_key,
         accounts.customer_id
-    from {{ ref('bis_fct_transaction_staging') }} as transactions
+    from transaction_observations as transactions
     left join {{ ref('s_dim_account') }} as accounts
         on accounts.account_id = transactions.account_id
        and accounts.is_unknown = 0
@@ -4155,7 +4420,7 @@ Add [named selectors](../selectors.yml):
 - `silver_upstream_checks`: generic and singular tests for existing Landing and
   Bronze relations, including snapshot and source column tests. It selects only
   tests, not the models/snapshots themselves.
-- `silver`: every model under `models/015_BIS` and `models/020_Silver` plus every shared singular test
+- `silver`: every model under `models/020_silver` plus every shared singular test
   under `tests/silver`. Generic model tests are included by dbt's normal indirect
   selection. Includes card, calendar, staging, intermediate models, dimensions,
   and transaction fact.
