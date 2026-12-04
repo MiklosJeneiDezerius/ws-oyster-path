@@ -1,0 +1,37 @@
+{
+  "properties": {
+    "activities": [
+      {
+        "type": "TridentNotebook",
+        "typeProperties": {
+          "notebookId": "9dc71be6-166c-8df7-462f-1f83d256a2b8",
+          "workspaceId": "00000000-0000-0000-0000-000000000000",
+          "parameters": {
+            "num_customers": {
+              "value": {
+                "value": "@pipeline().parameters.num_customers",
+                "type": "Expression"
+              },
+              "type": "int"
+            }
+          }
+        },
+        "policy": {
+          "timeout": "0.12:00:00",
+          "retry": 0,
+          "retryIntervalInSeconds": 30,
+          "secureInput": false,
+          "secureOutput": false
+        },
+        "name": "gen_source_data",
+        "dependsOn": []
+      }
+    ],
+    "parameters": {
+      "num_customers": {
+        "type": "int",
+        "defaultValue": 83
+      }
+    }
+  }
+}
