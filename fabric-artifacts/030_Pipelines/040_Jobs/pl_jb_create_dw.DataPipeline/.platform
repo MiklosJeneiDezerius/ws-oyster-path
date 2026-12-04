@@ -3,7 +3,7 @@
   "metadata": {
     "type": "DataPipeline",
     "displayName": "pl_jb_create_dw",
-    "description": "Step 3: runs dbt (build by default) from Azure DevOps against the Warehouse via nb_run_dbt_devops."
+    "description": "Step 3: runs dbt (build by default) from Azure DevOps against the Warehouse via nb_run_dbt."
   },
   "config": {
     "version": "2.0",

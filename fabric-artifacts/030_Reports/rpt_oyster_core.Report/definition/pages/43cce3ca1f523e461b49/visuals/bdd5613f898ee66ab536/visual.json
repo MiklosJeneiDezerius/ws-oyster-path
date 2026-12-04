@@ -1,5 +1,5 @@
 {
-  "$schema": "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/visualContainer/2.14.0/schema.json",
+  "$schema": "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/visualContainer/2.15.0/schema.json",
   "name": "bdd5613f898ee66ab536",
   "position": {
     "x": 1267.1679197994988,
@@ -415,5 +415,23 @@
       ]
     },
     "drillFilterOtherVisuals": true
+  },
+  "filterConfig": {
+    "filters": [
+      {
+        "name": "0188e0927cc27b3c1aed",
+        "field": {
+          "Measure": {
+            "Expression": {
+              "SourceRef": {
+                "Entity": "g_fct_periodic_spend_snapshot"
+              }
+            },
+            "Property": "Upgrade Candidate Cards"
+          }
+        },
+        "type": "Advanced"
+      }
+    ]
   }
 }
