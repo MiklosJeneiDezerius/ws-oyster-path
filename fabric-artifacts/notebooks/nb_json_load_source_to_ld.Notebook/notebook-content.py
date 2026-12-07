@@ -13,6 +13,7 @@
 # PARAMETERS CELL ********************
 
 p_load_date = ""
+p_batch_upper_bound = ""
 p_root_path = "Files/oyster/landing_raw"
 p_in_table_name = "Transaction_Ledger"
 p_debug = 0
@@ -55,6 +56,7 @@ if not p_root_path:
     raise ValueError("p_root_path is required.")
 
 valid_date = datetime.strptime(p_load_date, "%Y%m%d") if p_load_date else datetime.now()
+batch_upper_bound = datetime.strptime(p_batch_upper_bound, "%Y%m%d%H%M%S") if p_batch_upper_bound else None
 root_path = p_root_path.rstrip("/")
 if root_path == "Files" or root_path.startswith("Files/"):
     root_path = os.path.join("/lakehouse/default", root_path)
@@ -74,7 +76,12 @@ for path in source_files:
         else "%Y%m%d%H%M%S" if len(timestamp_text) == 14
         else "%Y%m%d"
     )
-    source_timestamp = datetime.strptime(timestamp_text, timestamp_format).isoformat(sep=" ")
+    batch_timestamp = datetime.strptime(timestamp_text, timestamp_format)
+    if (p_load_date and batch_timestamp.date() > valid_date.date()) or (
+        batch_upper_bound and batch_timestamp > batch_upper_bound
+    ):
+        continue
+    source_timestamp = batch_timestamp.isoformat(sep=" ")
     normalized_batches = []
     try:
         with open(path, "r", encoding="utf-8-sig") as json_file:
@@ -129,6 +136,9 @@ for path in source_files:
     if not normalized_batches:
         raise ValueError(f"No transaction batches found in {path}")
     envelopes.append((normalized_batches, source_timestamp, path))
+
+if not envelopes:
+    raise ValueError("No eligible JSON transaction batches found")
 
 transaction_schema = StructType([
     StructField(name, StringType(), False) for name in required_columns

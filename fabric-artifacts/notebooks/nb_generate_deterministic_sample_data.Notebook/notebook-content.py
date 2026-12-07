@@ -14,6 +14,7 @@
 
 num_customers = 83
 anchor_date = "2026-09-01"
+p_simulate_changes = 0
 
 # METADATA ********************
 # META {
@@ -37,10 +38,14 @@ from datetime import datetime, timedelta
 num_customers = int(num_customers)
 if num_customers < 1:
     raise ValueError("num_customers must be positive.")
+if int(p_simulate_changes) not in (0, 1):
+    raise ValueError("p_simulate_changes must be 0 or 1.")
+if int(p_simulate_changes) and num_customers < 2:
+    raise ValueError("p_simulate_changes requires at least two customers.")
 anchor = datetime.strptime(anchor_date, "%Y-%m-%d")
 batch_timestamp = datetime.now().strftime("%Y%m%d%H%M%S")
 output_dir = f"/lakehouse/default/Files/oyster/landing_raw/{batch_timestamp}"
-os.makedirs(output_dir, exist_ok=True)
+os.makedirs(output_dir, exist_ok=False)
 
 customer_rows = []
 account_rows = []
@@ -79,6 +84,17 @@ for customer_id in range(1, num_customers + 1):
             transaction_time.strftime("%Y-%m-%d %H:%M:%S"),
         ))
         transaction_id += 1
+
+if int(p_simulate_changes):
+    customer_id, first_name, last_name = customer_rows[0]
+    customer_rows[0] = (customer_id, first_name, last_names[(last_names.index(last_name) + 1) % len(last_names)])
+    for customer_id, amounts in ((1, (1, 2, 3)), (2, (4, 5, 6, 7))):
+        for index, amount in enumerate(amounts):
+            transaction_rows.append((
+                transaction_id, customer_id * 10, amount,
+                (anchor + timedelta(hours=12, seconds=index)).strftime("%Y-%m-%d %H:%M:%S"),
+            ))
+            transaction_id += 1
 
 files_config = {
     "Customer": (["CustomerID", "FirstName", "LastName"], customer_rows),

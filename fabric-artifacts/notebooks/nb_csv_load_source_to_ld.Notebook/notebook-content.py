@@ -27,6 +27,7 @@
 # PARAMETERS CELL ********************
 
 p_load_date = ""
+p_batch_upper_bound = ""
 p_root_path = "Files/oyster/landing_raw"
 p_in_table_name = "Account"
 p_debug = 0
@@ -75,6 +76,7 @@ if p_in_table_name not in core_tables:
 if not p_root_path:
     raise ValueError("p_root_path is required.")
 valid_date = datetime.strptime(p_load_date, "%Y%m%d") if p_load_date else datetime.now()
+batch_upper_bound = datetime.strptime(p_batch_upper_bound, "%Y%m%d%H%M%S") if p_batch_upper_bound else None
 business_key, required_columns = core_tables[p_in_table_name]
 pattern = f"{p_root_path.rstrip('/')}/**/{p_in_table_name}_*.csv"
 source_files = spark.sparkContext.binaryFiles(pattern).collect()
@@ -92,7 +94,12 @@ for path, content in source_files:
         else "%Y%m%d%H%M%S" if len(timestamp_text) == 14
         else "%Y%m%d"
     )
-    source_timestamp = datetime.strptime(timestamp_text, timestamp_format).isoformat(sep=" ")
+    batch_timestamp = datetime.strptime(timestamp_text, timestamp_format)
+    if (p_load_date and batch_timestamp.date() > valid_date.date()) or (
+        batch_upper_bound and batch_timestamp > batch_upper_bound
+    ):
+        continue
+    source_timestamp = batch_timestamp.isoformat(sep=" ")
     encoding = "utf-16" if content.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
     reader = csv.DictReader(StringIO(content.decode(encoding)), strict=True)
     if not reader.fieldnames or len(reader.fieldnames) != len(set(reader.fieldnames)):

@@ -37,6 +37,10 @@
             "num_customers": {
               "value": "@pipeline().parameters.num_customers",
               "type": "Expression"
+            },
+            "p_simulate_changes": {
+              "value": "@pipeline().parameters.p_simulate_changes",
+              "type": "Expression"
             }
           },
           "waitOnCompletion": true,
@@ -120,6 +124,10 @@
       "num_customers": {
         "type": "int",
         "defaultValue": 83
+      },
+      "p_simulate_changes": {
+        "type": "int",
+        "defaultValue": 0
       }
     }
   }

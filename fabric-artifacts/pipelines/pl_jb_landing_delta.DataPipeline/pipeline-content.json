@@ -73,43 +73,134 @@
           },
           "activities": [
             {
-              "type": "TridentNotebook",
+              "type": "Switch",
               "typeProperties": {
-                "notebookId": "0ffc4433-cfb2-af0b-4c3f-e69c730f3dc7",
-                "workspaceId": "00000000-0000-0000-0000-000000000000",
-                "parameters": {
-                  "p_load_date": {
-                    "value": {
-                      "value": "@variables('v_load_date')",
-                      "type": "Expression"
-                    },
-                    "type": "string"
+                "on": {
+                  "value": "@toLower(trim(string(item().type)))",
+                  "type": "Expression"
+                },
+                "cases": [
+                  {
+                    "value": "csv",
+                    "activities": [
+                      {
+                        "type": "TridentNotebook",
+                        "typeProperties": {
+                          "notebookId": "0ffc4433-cfb2-af0b-4c3f-e69c730f3dc7",
+                          "workspaceId": "00000000-0000-0000-0000-000000000000",
+                          "parameters": {
+                            "p_load_date": {
+                              "value": {
+                                "value": "@variables('v_load_date')",
+                                "type": "Expression"
+                              },
+                              "type": "string"
+                            },
+                            "p_batch_upper_bound": {
+                              "value": {
+                                "value": "@activity('nb_resolve_landing_batch').output.result.exitValue",
+                                "type": "Expression"
+                              },
+                              "type": "string"
+                            },
+                            "p_root_path": {
+                              "value": "Files/oyster/landing_raw",
+                              "type": "string"
+                            },
+                            "p_in_table_name": {
+                              "value": {
+                                "value": "@item().source_object_name",
+                                "type": "Expression"
+                              },
+                              "type": "string"
+                            },
+                            "p_debug": {
+                              "value": "0",
+                              "type": "int"
+                            }
+                          }
+                        },
+                        "policy": {
+                          "timeout": "0.12:00:00",
+                          "retry": 0,
+                          "retryIntervalInSeconds": 30,
+                          "secureInput": false,
+                          "secureOutput": false
+                        },
+                        "name": "nb_ProcessCsv",
+                        "dependsOn": []
+                      }
+                    ]
                   },
-                  "p_root_path": {
-                    "value": "Files/oyster/landing_raw",
-                    "type": "string"
-                  },
-                  "p_in_table_name": {
-                    "value": {
-                      "value": "@item().source_object_name",
-                      "type": "Expression"
-                    },
-                    "type": "string"
-                  },
-                  "p_debug": {
-                    "value": "0",
-                    "type": "int"
+                  {
+                    "value": "json",
+                    "activities": [
+                      {
+                        "type": "TridentNotebook",
+                        "typeProperties": {
+                          "notebookId": "d7cffd77-c81a-aba4-487b-1656b3a1ed2b",
+                          "workspaceId": "00000000-0000-0000-0000-000000000000",
+                          "parameters": {
+                            "p_load_date": {
+                              "value": {
+                                "value": "@variables('v_load_date')",
+                                "type": "Expression"
+                              },
+                              "type": "string"
+                            },
+                            "p_batch_upper_bound": {
+                              "value": {
+                                "value": "@activity('nb_resolve_landing_batch').output.result.exitValue",
+                                "type": "Expression"
+                              },
+                              "type": "string"
+                            },
+                            "p_root_path": {
+                              "value": "Files/oyster/landing_raw",
+                              "type": "string"
+                            },
+                            "p_in_table_name": {
+                              "value": {
+                                "value": "@item().source_object_name",
+                                "type": "Expression"
+                              },
+                              "type": "string"
+                            },
+                            "p_debug": {
+                              "value": "0",
+                              "type": "int"
+                            }
+                          }
+                        },
+                        "policy": {
+                          "timeout": "0.12:00:00",
+                          "retry": 0,
+                          "retryIntervalInSeconds": 30,
+                          "secureInput": false,
+                          "secureOutput": false
+                        },
+                        "name": "nb_ProcessJson",
+                        "dependsOn": []
+                      }
+                    ]
                   }
-                }
+                ],
+                "defaultActivities": [
+                  {
+                    "type": "Fail",
+                    "typeProperties": {
+                      "message": {
+                        "value": "@concat('Unknown file type for ', item().source_object_name, ': ', string(item().type))",
+                        "type": "Expression"
+                      },
+                      "errorCode": "UNKNOWN_FILE_TYPE"
+                    },
+                    "name": "Fail_Unknown_File_Type",
+                    "dependsOn": []
+                  }
+                ]
               },
-              "policy": {
-                "timeout": "0.12:00:00",
-                "retry": 0,
-                "retryIntervalInSeconds": 30,
-                "secureInput": false,
-                "secureOutput": false
-              },
-              "name": "nb_ProcessDeltaTable",
+              "name": "Switch_File_Type",
               "dependsOn": []
             }
           ]
@@ -141,6 +232,56 @@
         "dependsOn": []
       },
       {
+        "type": "TridentNotebook",
+        "typeProperties": {
+          "notebookId": "72da4409-1aab-4c93-9a64-b346e3bb07df",
+          "workspaceId": "00000000-0000-0000-0000-000000000000",
+          "parameters": {
+            "p_root_path": {
+              "value": "Files/oyster/landing_raw",
+              "type": "string"
+            },
+            "p_batch_folder": {
+              "value": {
+                "value": "@pipeline().parameters.p_batch_folder",
+                "type": "Expression"
+              },
+              "type": "string"
+            },
+            "p_load_date": {
+              "value": {
+                "value": "@variables('v_load_date')",
+                "type": "Expression"
+              },
+              "type": "string"
+            },
+            "p_load_config_json": {
+              "value": {
+                "value": "@string(activity('lkp_GetLoadConfig').output.value)",
+                "type": "Expression"
+              },
+              "type": "string"
+            }
+          }
+        },
+        "policy": {
+          "timeout": "0.12:00:00",
+          "retry": 0,
+          "retryIntervalInSeconds": 30,
+          "secureInput": false,
+          "secureOutput": false
+        },
+        "name": "nb_resolve_landing_batch",
+        "dependsOn": [
+          {
+            "activity": "lkp_GetLoadConfig",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ]
+      },
+      {
         "type": "Filter",
         "typeProperties": {
           "items": {
@@ -155,7 +296,7 @@
         "name": "Filter - active tables",
         "dependsOn": [
           {
-            "activity": "lkp_GetLoadConfig",
+            "activity": "nb_resolve_landing_batch",
             "dependencyConditions": [
               "Succeeded"
             ]
@@ -165,6 +306,10 @@
     ],
     "parameters": {
       "p_load_date": {
+        "type": "string",
+        "defaultValue": ""
+      },
+      "p_batch_folder": {
         "type": "string",
         "defaultValue": ""
       }

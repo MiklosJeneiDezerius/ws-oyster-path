@@ -13,6 +13,13 @@
                 "type": "Expression"
               },
               "type": "int"
+            },
+            "p_simulate_changes": {
+              "value": {
+                "value": "@pipeline().parameters.p_simulate_changes",
+                "type": "Expression"
+              },
+              "type": "int"
             }
           }
         },
@@ -31,6 +38,10 @@
       "num_customers": {
         "type": "int",
         "defaultValue": 83
+      },
+      "p_simulate_changes": {
+        "type": "int",
+        "defaultValue": 0
       }
     }
   }
