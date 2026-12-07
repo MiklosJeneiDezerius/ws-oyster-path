@@ -213,7 +213,7 @@ creates four core CSV files and a nested Transaction_Ledger JSON Lines file
 under `Files/oyster/landing_raw/<batch timestamp>`. Names end in `_core.csv`
 or `_core.json`. The generator does not produce CustomerAddress.
 
-The [raw child pipeline](../../fabric-artifacts/pipelines/pl_jb_landing_raw.DataPipeline/pipeline-content.json)
+The [raw child pipeline](../../fabric-artifacts/030_Pipelines/040_Jobs/010_Landing_Raw/pl_jb_landing_raw.DataPipeline/pipeline-content.json)
 passes `num_customers` (default 83) and `p_simulate_changes` (default 0).
 The master passes the simulation flag through to this child. With the flag
 set to 1, the generator changes one customer's surname and adds seven
@@ -224,7 +224,7 @@ another history version.
 
 ### 2. Load Landing Delta
 
-The [Landing pipeline](../../fabric-artifacts/pipelines/pl_jb_landing_delta.DataPipeline/pipeline-content.json)
+The [Landing pipeline](../../fabric-artifacts/030_Pipelines/040_Jobs/020_Landing_delta/pl_jb_landing_delta.DataPipeline/pipeline-content.json)
 reads `Files/config/oyster_path_core/load_config.csv`, resolves a shared upper
 batch timestamp, filters active Delta entries, and uses a ForEach/Switch to
 dispatch by the trimmed, case-insensitive `type` value. Parallelism is two;
@@ -460,9 +460,9 @@ generator, Landing pipeline, or Fabric deployment has run successfully.
 
 ### 6. Pipeline and reporting artifacts
 
-The checked-in [master pipeline](../../fabric-artifacts/pipelines/e316df99-b1e8-b45a-430b-9968433f6858.DataPipeline/pipeline-content.json)
+The checked-in [master pipeline](../../fabric-artifacts/030_Pipelines/020_Flows/e316df99-b1e8-b45a-430b-9968433f6858.DataPipeline/pipeline-content.json)
 orders Generate Data, Load Delta, DW create and load, and semantic-model
-refresh on success. The [DW child](../../fabric-artifacts/pipelines/pl_jb_create_dw.DataPipeline/pipeline-content.json)
+refresh on success. The [DW child](../../fabric-artifacts/030_Pipelines/040_Jobs/pl_jb_create_dw.DataPipeline/pipeline-content.json)
 calls [nb_run_dbt](../../fabric-artifacts/notebooks/nb_run_dbt.Notebook/notebook-content.py),
 which extracts `/lakehouse/default/Files/dbt/oyster-path-core-dbt.zip`,
 creates an isolated dbt environment and executes the configured build using
@@ -470,10 +470,42 @@ the notebook identity's SQL token. The ZIP must be provisioned separately:
 the execution is not automatically a build of this repository's
 `dbt_oyster_path` directory. Despite the runner's Git-related parameter names,
 the current implementation extracts the ZIP rather than cloning the repository.
-The runner does not explicitly refresh Lakehouse SQL endpoint metadata; a
-completed run alone does not establish that dbt saw the latest Landing writes.
-Check endpoint freshness before relying on the result. Never put credentials
-in the tutorial or source control.
+The SQL endpoint metadata refresh gate defaults to enabled
+(`p_require_metadata_refresh=1`), requesting a refresh for the active Landing
+tables before dbt runs. Setting `p_require_metadata_refresh=0` on the master or
+DW child disables the gate; the runner warns that Landing freshness is not
+verified. The enabled gate
+requires `Success` for each table; missing, failed or `NotRun` results stop the
+build. A live test returned `NotRun` for all four tables; this does not prove
+freshness, so enabling the gate may stop a run even when tables already exist.
+The execution identity needs at least Contributor access and the Fabric API
+permissions for metadata refresh. Even a successful refresh is not an immutable
+snapshot: concurrent writers can still change tables. Never put credentials in
+the tutorial or source control.
+
+To package the committed repository dbt project for deployment, run:
+
+> **[REFERENCE ONLY]**
+```powershell
+python fabric-artifacts\scripts\package_dbt.py C:\temp\oyster-path-core-dbt.zip --revision HEAD
+```
+
+The destination must not already exist. The script packages committed dbt
+files from the selected Git revision, not uncommitted edits, and records the
+commit in the ZIP manifest. Record the printed SHA-256, upload the ZIP
+separately to `Files/dbt/oyster-path-core-dbt.zip`, and pass the digest as
+`p_dbt_archive_sha256` to the master pipeline. A mismatch fails before
+extraction. The parameter defaults to empty for compatibility with existing
+deployments; in that case the runner logs the digest but does not verify it
+against an independently supplied value. Legacy ZIPs without a manifest still
+run but cannot report their source commit.
+
+The master accepts `p_load_date` as `yyyyMMdd`, resolves its empty default once
+to the current Central European date, and passes the result to the Landing
+child. The generator still creates a new batch at the current time; supplying
+a historical load date does not backdate that batch, so it will be excluded
+when its date is later than the cutoff. The dbt runner is not given a separate
+business-date parameter by this pipeline.
 
 The repository contains a [report definition](../../fabric-artifacts/rpt_oyster_core.Report/definition.pbir)
 and [semantic model definition](../../fabric-artifacts/sm_reporting.SemanticModel/definition.pbism),
@@ -5846,7 +5878,7 @@ Python, Spark, and dbt logic in independently testable items.
 
 | Item | Purpose and responsibility |
 |---|---|
-| Master: [`pl_fl_master`](../../fabric-artifacts/030_Pipelines/020_Flows/pl_fl_master.DataPipeline/pipeline-content.json) | Provides the overall entry point and orders generation, Landing, DW build, and semantic-model refresh. It waits for the children and uses success dependencies so a failed step does not start its downstream step. The tutorial's earlier workspace master is called `pl_Master_Core`. |
+| Master: [`pl_fl_master`](../../fabric-artifacts/030_Pipelines/020_Flows/e316df99-b1e8-b45a-430b-9968433f6858.DataPipeline/pipeline-content.json) | Provides the overall entry point and orders generation, Landing, DW build, and semantic-model refresh. It waits for the children and uses success dependencies so a failed step does not start its downstream step. The tutorial's earlier workspace master is called `pl_Master_Core`. |
 | Raw child: [`pl_jb_landing_raw`](../../fabric-artifacts/030_Pipelines/040_Jobs/010_Landing_Raw/pl_jb_landing_raw.DataPipeline/pipeline-content.json) | Wraps sample-data generation as an independently runnable unit and passes `p_simulate_changes` to the generator. The historical workspace name is `pl_Landing_Raw_Core`. |
 | Landing child: [`pl_jb_landing_delta`](../../fabric-artifacts/030_Pipelines/040_Jobs/020_Landing_delta/pl_jb_landing_delta.DataPipeline/pipeline-content.json) | Resolves one batch, reads and filters the load configuration, and routes active sources to the CSV or JSON loader. The parallel loop uses a maximum batch count of two; an unsupported format fails explicitly. The historical workspace name is `pl_Landing_Delta_Core`. |
 | DW child: [`pl_jb_create_dw`](../../fabric-artifacts/030_Pipelines/040_Jobs/pl_jb_create_dw.DataPipeline/pipeline-content.json) | Exposes the dbt runner and its inputs as a separately runnable Warehouse build and test step. The historical workspace name is `pl_Create_DW_Core`. |
@@ -6339,7 +6371,7 @@ follow-up at the time of this historical run.
 
 **Master inputs: distinguish expressions from literals.** The preceding
 flow describes the historical tutorial run. The current checked-in
-[master definition](../../fabric-artifacts/030_Pipelines/020_Flows/pl_fl_master.DataPipeline/pipeline-content.json)
+[master definition](../../fabric-artifacts/030_Pipelines/020_Flows/e316df99-b1e8-b45a-430b-9968433f6858.DataPipeline/pipeline-content.json)
 uses `InvokePipeline` activities and contains the following child inputs:
 
 | Master activity | Child parameter | Current exported value | Interpretation |
@@ -6894,7 +6926,7 @@ development data pipeline is green.
 - [CSV loader](../../fabric-artifacts/040_Notebooks/030_Framework_notebooks/020_Landing_delta/nb_csv_load_source_to_ld.Notebook/notebook-content.py)
 - [JSON loader](../../fabric-artifacts/040_Notebooks/030_Framework_notebooks/020_Landing_delta/nb_json_load_source_to_ld.Notebook/notebook-content.py)
 - [Landing pipeline](../../fabric-artifacts/030_Pipelines/040_Jobs/020_Landing_delta/pl_jb_landing_delta.DataPipeline/pipeline-content.json)
-- [Master pipeline](../../fabric-artifacts/030_Pipelines/020_Flows/pl_fl_master.DataPipeline/pipeline-content.json)
+- [Master pipeline](../../fabric-artifacts/030_Pipelines/020_Flows/e316df99-b1e8-b45a-430b-9968433f6858.DataPipeline/pipeline-content.json)
 - [Azure DevOps dbt runner](../../fabric-artifacts/040_Notebooks/030_Framework_notebooks/040_dbt/nb_run_dbt_devops.Notebook/notebook-content.py)
 - [Bronze models](../models/010_bronze) and [snapshots](../snapshots)
 - [Silver models](../models/020_silver) and [Gold models](../models/030_gold)

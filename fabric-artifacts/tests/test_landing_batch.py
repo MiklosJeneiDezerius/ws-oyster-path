@@ -102,7 +102,7 @@ class LandingBatchTests(unittest.TestCase):
         self.assertEqual(self.resolve([directory(OLDER)], config=config), OLDER)
 
     def test_pipeline_wiring(self):
-        pipeline_path = (ARTIFACTS / "pipelines"
+        pipeline_path = (ARTIFACTS / "030_Pipelines" / "040_Jobs" / "020_Landing_delta"
                          / "pl_jb_landing_delta.DataPipeline" / "pipeline-content.json")
         properties = json.loads(pipeline_path.read_text(encoding="utf-8"))["properties"]
         activities = {activity["name"]: activity for activity in properties["activities"]}
@@ -130,11 +130,6 @@ class LandingBatchTests(unittest.TestCase):
             self.assertEqual(parameters["p_batch_upper_bound"]["value"]["value"], "@activity('nb_resolve_landing_batch').output.result.exitValue")
             self.assertEqual(parameters["p_in_table_name"]["value"]["value"], "@item().source_object_name")
             self.assertEqual(parameters["p_root_path"]["value"], "Files/oyster/landing_raw")
-        fail = switch["typeProperties"]["defaultActivities"][0]
-        self.assertEqual(fail["type"], "Fail")
-        self.assertIn("item().source_object_name", fail["typeProperties"]["message"]["value"])
-        self.assertIn("item().type", fail["typeProperties"]["message"]["value"])
-        self.assertEqual(fail["typeProperties"]["errorCode"], "UNKNOWN_FILE_TYPE")
         config_path = ARTIFACTS / "config" / "oyster_path_core" / "load_config.csv"
         with config_path.open(encoding="utf-8", newline="") as file:
             config = list(csv.DictReader(file))
@@ -143,6 +138,55 @@ class LandingBatchTests(unittest.TestCase):
         self.assertNotIn("v_batch_folder", properties["variables"])
         self.assertIn("# PARAMETERS CELL ********************", SOURCE)
         compile(SOURCE, str(RESOLVER / "notebook-content.py"), "exec")
+
+    def test_unknown_file_type_routes_to_explicit_failure(self):
+        pipeline_path = (ARTIFACTS / "030_Pipelines" / "040_Jobs" / "020_Landing_delta"
+                         / "pl_jb_landing_delta.DataPipeline" / "pipeline-content.json")
+        activities = json.loads(pipeline_path.read_text(encoding="utf-8"))["properties"]["activities"]
+        loop = next(activity for activity in activities if activity["name"] == "forEach_FileLoader")
+        switch = loop["typeProperties"]["activities"][0]
+        self.assertEqual(switch["type"], "Switch")
+        settings = switch["typeProperties"]
+        self.assertEqual(settings["on"], {
+            "value": "@toLower(trim(string(item().type)))",
+            "type": "Expression",
+        })
+        self.assertEqual({case["value"] for case in settings["cases"]}, {"csv", "json"})
+        self.assertNotIn("parquet", {case["value"] for case in settings["cases"]})
+        self.assertEqual(len(settings["defaultActivities"]), 1)
+        fail = settings["defaultActivities"][0]
+        self.assertEqual(fail["type"], "Fail")
+        self.assertEqual(fail["typeProperties"]["errorCode"], "UNKNOWN_FILE_TYPE")
+        self.assertEqual(fail["typeProperties"]["message"], {
+            "value": "@concat('Unknown file type for ', item().source_object_name, ': ', string(item().type))",
+            "type": "Expression",
+        })
+
+    def test_master_passes_one_resolved_load_date_to_landing(self):
+        master_path = (ARTIFACTS / "030_Pipelines" / "020_Flows"
+                       / "e316df99-b1e8-b45a-430b-9968433f6858.DataPipeline"
+                       / "pipeline-content.json")
+        master = json.loads(master_path.read_text(encoding="utf-8"))["properties"]
+        activities = {activity["name"]: activity for activity in master["activities"]}
+        self.assertEqual(master["parameters"]["p_load_date"]["defaultValue"], "")
+        self.assertEqual(master["variables"]["v_load_date"]["type"], "String")
+        resolve_date = activities["Set Variable v_load_date"]
+        self.assertEqual(resolve_date["type"], "SetVariable")
+        self.assertEqual(resolve_date["typeProperties"]["variableName"], "v_load_date")
+        self.assertEqual(resolve_date["typeProperties"]["value"]["value"],
+                         "@if(empty(pipeline().parameters.p_load_date), "
+                         "formatDateTime(convertFromUtc(utcNow(), 'Central Europe Standard Time'), "
+                         "'yyyyMMdd'), pipeline().parameters.p_load_date)")
+        self.assertEqual(activities["Generate Data"]["dependsOn"], [
+            {"activity": "Set Variable v_load_date", "dependencyConditions": ["Succeeded"]}
+        ])
+        landing = activities["Load Delta"]
+        self.assertEqual(landing["dependsOn"], [
+            {"activity": "Generate Data", "dependencyConditions": ["Succeeded"]}
+        ])
+        self.assertEqual(landing["typeProperties"]["parameters"]["p_load_date"], {
+            "value": "@variables('v_load_date')", "type": "Expression"
+        })
 
 
 if __name__ == "__main__":

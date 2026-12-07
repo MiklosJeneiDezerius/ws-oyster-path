@@ -36,8 +36,8 @@ def generate(root, num_customers=7, simulate_changes=0):
 class SampleDataTests(unittest.TestCase):
     def test_pipeline_passes_simulation_parameter_to_generator(self):
         artifacts = NOTEBOOKS.parent
-        master_path = artifacts / "pipelines" / "e316df99-b1e8-b45a-430b-9968433f6858.DataPipeline" / "pipeline-content.json"
-        raw_path = artifacts / "pipelines" / "pl_jb_landing_raw.DataPipeline" / "pipeline-content.json"
+        master_path = artifacts / "030_Pipelines" / "020_Flows" / "e316df99-b1e8-b45a-430b-9968433f6858.DataPipeline" / "pipeline-content.json"
+        raw_path = artifacts / "030_Pipelines" / "040_Jobs" / "010_Landing_Raw" / "pl_jb_landing_raw.DataPipeline" / "pipeline-content.json"
         master = json.loads(master_path.read_text(encoding="utf-8"))["properties"]
         raw = json.loads(raw_path.read_text(encoding="utf-8"))["properties"]
         self.assertEqual(master["parameters"]["p_simulate_changes"]["defaultValue"], 0)

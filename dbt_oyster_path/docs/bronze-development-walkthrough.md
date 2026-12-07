@@ -122,7 +122,7 @@ dbt build --profiles-dir . --select +path:models/030_gold --indirect-selection c
 
 ### 6. Pipeline and reporting artifacts
 
-The checked-in [master pipeline](../../fabric-artifacts/030_Pipelines/020_Flows/pl_fl_master.DataPipeline/pipeline-content.json)
+The checked-in [master pipeline](../../fabric-artifacts/030_Pipelines/020_Flows/e316df99-b1e8-b45a-430b-9968433f6858.DataPipeline/pipeline-content.json)
 orders Generate Data, Load Delta, DW create and load, and semantic-model
 refresh on success. The DW child references
 [nb_run_dbt](../../fabric-artifacts/040_Notebooks/030_Framework_notebooks/040_dbt/nb_run_dbt.Notebook/notebook-content.py).
@@ -5343,7 +5343,7 @@ Python, Spark, and dbt logic in independently testable items.
 
 | Item | Purpose and responsibility |
 |---|---|
-| Master: [`pl_fl_master`](../../fabric-artifacts/030_Pipelines/020_Flows/pl_fl_master.DataPipeline/pipeline-content.json) | Provides the overall entry point and orders generation, Landing, DW build, and semantic-model refresh. It waits for the children and uses success dependencies so a failed step does not start its downstream step. The tutorial's earlier workspace master is called `pl_Master_Core`. |
+| Master: [`pl_fl_master`](../../fabric-artifacts/030_Pipelines/020_Flows/e316df99-b1e8-b45a-430b-9968433f6858.DataPipeline/pipeline-content.json) | Provides the overall entry point and orders generation, Landing, DW build, and semantic-model refresh. It waits for the children and uses success dependencies so a failed step does not start its downstream step. The tutorial's earlier workspace master is called `pl_Master_Core`. |
 | Raw child: [`pl_jb_landing_raw`](../../fabric-artifacts/030_Pipelines/040_Jobs/010_Landing_Raw/pl_jb_landing_raw.DataPipeline/pipeline-content.json) | Wraps sample-data generation as an independently runnable unit and passes `p_simulate_changes` to the generator. The historical workspace name is `pl_Landing_Raw_Core`. |
 | Landing child: [`pl_jb_landing_delta`](../../fabric-artifacts/030_Pipelines/040_Jobs/020_Landing_delta/pl_jb_landing_delta.DataPipeline/pipeline-content.json) | Resolves one batch, reads and filters the load configuration, and routes active sources to the CSV or JSON loader. The parallel loop uses a maximum batch count of two; an unsupported format fails explicitly. The historical workspace name is `pl_Landing_Delta_Core`. |
 | DW child: [`pl_jb_create_dw`](../../fabric-artifacts/030_Pipelines/040_Jobs/pl_jb_create_dw.DataPipeline/pipeline-content.json) | Exposes the dbt runner and its inputs as a separately runnable Warehouse build and test step. The historical workspace name is `pl_Create_DW_Core`. |
@@ -5826,7 +5826,7 @@ follow-up at the time of this historical run.
 
 **Master inputs: distinguish expressions from literals.** The preceding
 flow describes the historical tutorial run. The current checked-in
-[master definition](../../fabric-artifacts/030_Pipelines/020_Flows/pl_fl_master.DataPipeline/pipeline-content.json)
+[master definition](../../fabric-artifacts/030_Pipelines/020_Flows/e316df99-b1e8-b45a-430b-9968433f6858.DataPipeline/pipeline-content.json)
 uses `InvokePipeline` activities and contains the following child inputs:
 
 | Master activity | Child parameter | Current exported value | Interpretation |
