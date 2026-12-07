@@ -1,69 +1,49 @@
-import ast
-import re
+import json
+import tempfile
 import unittest
-from datetime import datetime
 from pathlib import Path
 
-
-NOTEBOOKS = (
-    Path(__file__).resolve().parents[1]
-    / "040_Notebooks" / "030_Framework_notebooks" / "020_Landing_delta"
-)
-CUTOFF = datetime(2026, 11, 26)
+from loader_test_support import csv_scope, json_scope
+from test_json_landing_loader import RECORD, write_document
 
 
-def load_filter(notebook_name):
-    source_path = NOTEBOOKS / notebook_name / "notebook-content.py"
-    tree = ast.parse(source_path.read_text(encoding="utf-8"))
-    function = next(
-        node for node in tree.body
-        if isinstance(node, ast.FunctionDef) and node.name == "filter_source_files_by_date"
-    )
-    module = ast.fix_missing_locations(ast.Module(body=[function], type_ignores=[]))
-    scope = {"datetime": datetime, "re": re}
-    exec(compile(module, str(source_path), "exec"), scope)
-    return scope["filter_source_files_by_date"]
-
-
-class LandingDateFilterTests(unittest.TestCase):
-    def test_csv_includes_all_batches_through_cutoff_and_excludes_future(self):
-        filter_files = load_filter("nb_csv_load_source_to_ld.Notebook")
-        source_files = [
-            ("/landing/20261125120000/Customer_old.csv", b"old"),
-            ("/landing/20261126_235959/Customer_today.csv", b"today"),
-            ("/landing/20261127000000/Customer_future.csv", b"future"),
+class LandingDateBehaviorTests(unittest.TestCase):
+    def test_load_date_excludes_future_batches(self):
+        files = [
+            ("/raw/20261125/Customer_a.csv", b"CustomerID,FirstName,LastName\n1,A,B\n"),
+            ("/raw/20261127/Customer_b.csv", b"CustomerID,FirstName,LastName\n2,C,D\n"),
         ]
+        csv = csv_scope(files)
+        self.assertEqual([row[0] for row in csv["rows"]], ["1"])
+        self.assertEqual(csv["valid_date"].strftime("%Y%m%d"), "20261126")
+        with tempfile.TemporaryDirectory() as root:
+            for batch in ("20261125", "20261127"):
+                write_document(root, json.dumps({"Data": {"TransactionBatches": [[RECORD]]}}), batch)
+            result = json_scope(Path(root).as_posix())
+            self.assertEqual(len(result["envelopes"]), 1)
+            self.assertEqual(result["valid_date"].strftime("%Y%m%d"), "20261126")
 
-        selected = filter_files(source_files, CUTOFF)
-
-        self.assertEqual(
-            [(path, content) for path, content, _ in selected],
-            source_files[:2],
-        )
-
-    def test_json_includes_batches_through_cutoff_and_excludes_future(self):
-        filter_files = load_filter("nb_json_load_source_to_ld.Notebook")
-        source_files = [
-            "/landing/20261125/Transaction_Ledger_old_core.json",
-            "/landing/20261126_235959/Transaction_Ledger_today_core.json",
-            "/landing/20261127000000/Transaction_Ledger_future_core.json",
+    def test_common_upper_bound_excludes_later_same_day(self):
+        bound = "20261126120000"
+        files = [
+            ("/raw/20261125120000/Customer_a.csv", b"CustomerID,FirstName,LastName\n1,A,B\n"),
+            ("/raw/20261126120000/Customer_b.csv", b"CustomerID,FirstName,LastName\n2,C,D\n"),
+            ("/raw/20261126130000/Customer_c.csv", b"CustomerID,FirstName,LastName\n3,E,F\n"),
         ]
+        self.assertEqual([row[0] for row in csv_scope(files, batch_upper_bound=bound)["rows"]], ["1", "2"])
+        with tempfile.TemporaryDirectory() as root:
+            for batch in ("20261125120000", "20261126120000", "20261126130000"):
+                write_document(root, json.dumps({"Data": {"TransactionBatches": [[RECORD]]}}), batch)
+            result = json_scope(Path(root).as_posix(), batch_upper_bound=bound)
+            self.assertEqual(len(result["envelopes"]), 2)
 
-        selected = filter_files(source_files, CUTOFF)
-
-        self.assertEqual(
-            [path for path, _ in selected],
-            source_files[:2],
-        )
-
-    def test_missing_batch_timestamp_fails(self):
-        for notebook_name, source_files in (
-            ("nb_csv_load_source_to_ld.Notebook", [("/landing/no-batch/file.csv", b"")]),
-            ("nb_json_load_source_to_ld.Notebook", ["/landing/no-batch/file.json"]),
-        ):
-            with self.subTest(notebook=notebook_name):
-                with self.assertRaisesRegex(ValueError, "Missing source batch timestamp"):
-                    load_filter(notebook_name)(source_files, CUTOFF)
+    def test_no_eligible_data_fails(self):
+        with self.assertRaisesRegex(ValueError, "No data rows"):
+            csv_scope([("/raw/20261127/Customer.csv", b"CustomerID,FirstName,LastName\n1,A,B\n")])
+        with tempfile.TemporaryDirectory() as root:
+            write_document(root, json.dumps({"Data": {"TransactionBatches": [[RECORD]]}}), "20261127")
+            with self.assertRaisesRegex(ValueError, "No eligible"):
+                json_scope(Path(root).as_posix())
 
 
 if __name__ == "__main__":

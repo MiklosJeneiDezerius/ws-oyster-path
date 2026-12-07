@@ -17,6 +17,27 @@
 > Its proposed code, object names, links, commands, results, and decisions may
 > no longer exist or apply. The actual repository files are authoritative.
 
+> **Landing implementation update:** The local pipeline definitions use
+> `Files/config/oyster_path_core/load_config.csv` and its `type` column to
+> select `csv` or `json` in a ForEach/Switch. Unknown types fail the run.
+> JSON currently supports `Transaction_Ledger` only; configure each active
+> target once because both formats overwrite the same target table.
+> The resolver selects a common upper batch timestamp on or before `p_load_date`
+> (or the explicitly named `p_batch_folder`); both loaders include all source
+> batches up to that boundary, not just the selected folder. Standalone loaders
+> accept `p_batch_upper_bound` and, when provided, `p_load_date`.
+> A boundary does not freeze files or prove a delivery is complete.
+> The local sample configuration is
+> [load_config.csv](../../fabric-artifacts/config/oyster_path_core/load_config.csv).
+> Git item deployment does not upload Lakehouse Files: separately update the
+> Lakehouse configuration before deploying this pipeline. The sample defaults
+> to CSV; change only the ledger row to `json` to select the JSON loader.
+> `p_simulate_changes=1` creates one changed customer name and seven new ledger
+> transactions; it requires at least two customers and does not create address
+> changes. Test in an isolated environment before running against real tables.
+> The historical appendix below contains older examples; where they conflict
+> with the current guide, follow the current guide and the source files.
+
 
 ## Code-block labels
 
@@ -32,9 +53,8 @@ The labels describe how to use each snippet in this six-day training plan. They 
 
 The tutorial is split into **six equal training days**. Each day has a clearly bounded **core session of no more than two hours**. The core is the minimum working increment that should be completed before the next day. Everything listed as an extension is an additional task for the remaining time; it must not block the next session.
 
-These are teaching goals, not a claim that the checked-in pipeline currently
-meets each gate. In particular, resolve the generator/loader integration gaps
-in the current implementation guide before using the end-to-end gate.
+These are teaching goals, not a claim that every gate has been independently
+verified. See the verification boundary in the current implementation guide.
 
 | Day | Core outcome (maximum 2 hours) | Minimum acceptance gate for the next day |
 |---|---|---|
@@ -188,44 +208,41 @@ Use these section boundaries when teaching from the detailed material:
 ### 1. Generate raw data
 
 The checked-in generator
-[nb_generate_deterministic_sample_data](../../fabric-artifacts/040_Notebooks/030_Framework_notebooks/010_Landing_raw/nb_generate_deterministic_sample_data.Notebook/notebook-content.py)
-creates five CSV files, including `CustomerAdress` (the spelling in the file
-name is intentional here), and a nested Transaction_Ledger JSON Lines file in
-`Files/landing/oyster/<UTC yyyyMMddHHmmss>`. It uses a fixed random seed and
-`CUSTOMER_COUNT = 102`; the default `p_simulate_changes = 0` can be set to `1`
-to introduce controlled changes. The address distribution produces 194
-address rows.
+[nb_generate_deterministic_sample_data](../../fabric-artifacts/notebooks/nb_generate_deterministic_sample_data.Notebook/notebook-content.py)
+creates four core CSV files and a nested Transaction_Ledger JSON Lines file
+under `Files/oyster/landing_raw/<batch timestamp>`. Names end in `_core.csv`
+or `_core.json`. The generator does not produce CustomerAddress.
 
-The [raw child pipeline](../../fabric-artifacts/030_Pipelines/040_Jobs/010_Landing_Raw/pl_jb_landing_raw.DataPipeline/pipeline-content.json)
-passes `num_customers` (default 83) to this notebook, but the notebook's code
-uses the `CUSTOMER_COUNT` constant rather than that parameter. Do not expect
-the pipeline parameter to change the generated count without a code change.
-The child also does not pass `p_simulate_changes`, so its default is used.
-
-**Integration gap:** the generator's output directory differs from the
-loaders' default `Files/oyster/landing_raw`. Its JSON file is named
-`Transaction_Ledger_<timestamp>.json`, whereas the JSON loader searches for
-`Transaction_Ledger_*_core.json`. The CSV loader also does not accept
-`CustomerAdress` as an entity. Align the paths, JSON naming and address
-contract in a deliberate integration change before expecting the checked-in
-master pipeline to process these outputs. The generator alone does not provide
-a usable Landing address table.
+The [raw child pipeline](../../fabric-artifacts/pipelines/pl_jb_landing_raw.DataPipeline/pipeline-content.json)
+passes `num_customers` (default 83) and `p_simulate_changes` (default 0).
+The master passes the simulation flag through to this child. With the flag
+set to 1, the generator changes one customer's surname and adds seven
+deterministic transactions; at least two customers are required. Existing
+batch directories are not overwritten. Use a separate test environment when
+checking history: returning to baseline after a changed snapshot can create
+another history version.
 
 ### 2. Load Landing Delta
 
-The [Landing pipeline](../../fabric-artifacts/030_Pipelines/040_Jobs/020_Landing_delta/pl_jb_landing_delta.DataPipeline/pipeline-content.json)
-reads `Files/config/oyster_path_core/load_config.csv`, filters for active
-Delta entries, and dispatches to the CSV or JSON notebook using each entry's
-`type`, with a parallelism of two; an unknown type fails the activity. The
-configuration file must exist in the Lakehouse; it is not included in this
-repository. It sets `p_load_date` from the parameter or the current
+The [Landing pipeline](../../fabric-artifacts/pipelines/pl_jb_landing_delta.DataPipeline/pipeline-content.json)
+reads `Files/config/oyster_path_core/load_config.csv`, resolves a shared upper
+batch timestamp, filters active Delta entries, and uses a ForEach/Switch to
+dispatch by the trimmed, case-insensitive `type` value. Parallelism is two;
+an unknown type fails with `UNKNOWN_FILE_TYPE`. The resolver rejects duplicate
+active source object names to prevent competing overwrites.
+The [configuration template](../../fabric-artifacts/config/oyster_path_core/load_config.csv)
+is in Git, but Lakehouse Files are not deployed by Fabric Git integration:
+upload the file separately to the Lakehouse before executing the pipeline.
+It sets `p_load_date` from the parameter or the current
 Central European date. The CSV and JSON loaders treat it as an inclusive batch
-date cutoff: they rebuild each selected table from all matching raw batches up
-to and including that date. A historical date therefore produces the latest
+date cutoff and also honor the shared upper bound. An optional `p_batch_folder`
+sets that bound explicitly; it does not restrict the load to that one folder.
+They rebuild each selected table from all matching raw batches through the
+bound. A historical date therefore produces the latest
 row per key found in the eligible files, not necessarily a complete source
 state at that time; future batches are ignored.
 
-[nb_csv_load_source_to_ld](../../fabric-artifacts/040_Notebooks/030_Framework_notebooks/020_Landing_delta/nb_csv_load_source_to_ld.Notebook/notebook-content.py)
+[nb_csv_load_source_to_ld](../../fabric-artifacts/notebooks/nb_csv_load_source_to_ld.Notebook/notebook-content.py)
 supports the four core entities. It reads matching CSV files from raw batch
 folders through `p_load_date`, validates their required headers and business keys, and overwrites
 each Delta table with the latest row per business key. Ordering uses the batch
@@ -235,7 +252,7 @@ single-batch, all-entities atomic load. Rows absent from a later file can remain
 because older raw files are included.
 
 The separate
-[JSON loader](../../fabric-artifacts/040_Notebooks/030_Framework_notebooks/020_Landing_delta/nb_json_load_source_to_ld.Notebook/notebook-content.py)
+[JSON loader](../../fabric-artifacts/notebooks/nb_json_load_source_to_ld.Notebook/notebook-content.py)
 supports Transaction_Ledger and is selected only when an active configuration
 row has type `json`. It validates `Data.TransactionBatches`, flattens the
 nested arrays and writes the same Delta table as the CSV transaction loader.
@@ -276,10 +293,11 @@ latest = Window.partitionBy(business_key).orderBy(
 output.write.format("delta").option("overwriteSchema", "true").mode("overwrite").saveAsTable(table_name)
 ```
 
-`p_load_date` is a cutoff, not a pinned batch ID. Independently selected
-entities can therefore represent different latest batch times, and parallel
-overwrites are not an atomic multi-table transaction. In particular, absence
-from a later delivery does not delete a key that is present in an older one.
+The shared boundary prevents later-named batches from being selected, but it
+does not freeze the file listing, prove every entity was delivered, or prevent
+existing files from changing. Entities may still have different latest batch
+times, and parallel overwrites are not an atomic multi-table transaction.
+Absence from a later delivery does not delete a key present in an older one.
 
 ### 3. Configure and run dbt
 
@@ -442,33 +460,22 @@ generator, Landing pipeline, or Fabric deployment has run successfully.
 
 ### 6. Pipeline and reporting artifacts
 
-The checked-in [master pipeline](../../fabric-artifacts/030_Pipelines/020_Flows/pl_fl_master.DataPipeline/pipeline-content.json)
+The checked-in [master pipeline](../../fabric-artifacts/pipelines/e316df99-b1e8-b45a-430b-9968433f6858.DataPipeline/pipeline-content.json)
 orders Generate Data, Load Delta, DW create and load, and semantic-model
-refresh on success. The DW child references
-[nb_run_dbt_devops](../../fabric-artifacts/040_Notebooks/030_Framework_notebooks/040_dbt/nb_run_dbt_devops.Notebook/notebook-content.py),
-as confirmed by its logical ID. It passes the Azure DevOps repository, `main`,
-`dbt_oyster_path`, `build`, `--threads 1`, and the `p_ado_token` parameter.
-The notebook shallow-clones the selected branch, creates an isolated dbt
-environment, uses the executing identity's Fabric SQL token, refreshes the
-configured SQL endpoint metadata, then runs `dbt debug` and the requested
-command. On failure it can retry failed and skipped nodes once after 30 seconds.
-It writes run metadata and available dbt logs/results to
-`Files/dbt_runs/<run_id>_<command>/`. The default endpoint and Lakehouse IDs
-must be checked for the target workspace. The dbt results are written in the
-runner's dbt execution `finally` block; failures earlier in setup or metadata
-refresh can occur before that block. The clone uses the remote branch, not
-uncommitted local changes.
+refresh on success. The [DW child](../../fabric-artifacts/pipelines/pl_jb_create_dw.DataPipeline/pipeline-content.json)
+calls [nb_run_dbt](../../fabric-artifacts/notebooks/nb_run_dbt.Notebook/notebook-content.py),
+which extracts `/lakehouse/default/Files/dbt/oyster-path-core-dbt.zip`,
+creates an isolated dbt environment and executes the configured build using
+the notebook identity's SQL token. The ZIP must be provisioned separately:
+the execution is not automatically a build of this repository's
+`dbt_oyster_path` directory. Despite the runner's Git-related parameter names,
+the current implementation extracts the ZIP rather than cloning the repository.
+The runner does not explicitly refresh Lakehouse SQL endpoint metadata; a
+completed run alone does not establish that dbt saw the latest Landing writes.
+Check endpoint freshness before relying on the result. Never put credentials
+in the tutorial or source control.
 
-The master passes `p_ado_token` to the DW child with secure input/output.
-The notebook also has Key Vault parameters, but the checked-in child does not
-pass them. A credential and permissions are required; never place a token in
-the tutorial or source control. The alternative
-[nb_run_dbt](../../fabric-artifacts/040_Notebooks/030_Framework_notebooks/040_dbt/nb_run_dbt.Notebook/notebook-content.py)
-is a different notebook: it extracts
-`/lakehouse/default/Files/dbt/oyster-path-core-dbt.zip` and is not the notebook
-referenced by the checked-in DW child.
-
-The repository contains a [report definition](../../fabric-artifacts/030_Reports/rpt_oyster_core.Report/definition.pbir)
+The repository contains a [report definition](../../fabric-artifacts/rpt_oyster_core.Report/definition.pbir)
 and [semantic model definition](../../fabric-artifacts/sm_reporting.SemanticModel/definition.pbism),
 as well as a semantic-model refresh pipeline. Their presence in source control
 does not prove deployment, connections, refresh success or current live data.
@@ -566,8 +573,14 @@ both account and customer fields before publishing it to consumers.
 
 Local `dbt parse` and node selection check project configuration and lineage;
 they do not execute SQL or prove a Fabric build, historical row counts, report
-bindings, refresh, or pipeline success. Run the build and data tests in an
-authorized target environment and record fresh evidence before release.
+bindings, refresh, or pipeline success. In the workspace, the master run
+`2d754d4d-f72f-4f0e-bcca-267d865a8b3d` and its raw, Delta, DW and semantic
+refresh children completed on 2026-12-07 with the default CSV configuration
+and `p_simulate_changes=0`. This establishes activity completion, not data
+freshness or correctness of every output. The live JSON route, unknown-type
+failure, historical replay and change simulation were not exercised in that
+run. Independently verify endpoint freshness, output data and those branches in
+an isolated environment before release.
 
 ---
 

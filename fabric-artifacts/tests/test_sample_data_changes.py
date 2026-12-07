@@ -1,89 +1,101 @@
+import ast
 import contextlib
 import csv
 import io
 import json
-import re
 import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
-from unittest.mock import Mock
+
+from loader_test_support import NOTEBOOKS
 
 
-NOTEBOOK = (
-    Path(__file__).resolve().parents[1]
-    / "040_Notebooks" / "030_Framework_notebooks" / "010_Landing_raw"
-    / "nb_generate_deterministic_sample_data.Notebook"
-    / "notebook-content.py"
-)
-SOURCE = NOTEBOOK.read_text(encoding="utf-8")
+NOTEBOOK = NOTEBOOKS / "nb_generate_deterministic_sample_data.Notebook" / "notebook-content.py"
 
 
-def generate(simulate_changes):
-    with tempfile.TemporaryDirectory() as output_dir:
-        source, count = re.subn(
-            r"(?m)^p_simulate_changes = [01]$",
-            f"p_simulate_changes = {simulate_changes}",
-            SOURCE,
-        )
-        if count != 1:
-            raise ValueError(f"Expected one p_simulate_changes default, found {count}")
-        source = source.replace(
-            'output_dir = f"/lakehouse/default/{output_path}"',
-            f"output_dir = {output_dir!r}",
-            1,
-        )
-        scope = {"spark": SimpleNamespace(createDataFrame=Mock())}
-        with contextlib.redirect_stdout(io.StringIO()):
-            exec(compile(source, str(NOTEBOOK), "exec"), scope)
-
-        files = list(Path(output_dir).iterdir())
-        csv_path = next(path for path in files if path.name.startswith("Transaction_Ledger_") and path.suffix == ".csv")
-        json_path = next(path for path in files if path.suffix == ".json")
-        with csv_path.open(encoding="utf-8", newline="") as file:
-            csv_rows = list(csv.DictReader(file))
-        with json_path.open(encoding="utf-8") as file:
-            documents = [json.loads(line) for line in file]
-        json_rows = [
-            {key: str(value) for key, value in transaction.items()}
-            for document in documents
-            for batch in document["Data"]["TransactionBatches"]
-            for transaction in batch
-        ]
-        return scope, csv_rows, json_rows
+def generate(root, num_customers=7, simulate_changes=0):
+    tree = ast.parse(NOTEBOOK.read_text(encoding="utf-8"))
+    statements = []
+    started = False
+    for node in tree.body:
+        if isinstance(node, ast.Import):
+            started = True
+        if not started:
+            continue
+        if isinstance(node, ast.Assign) and any(
+            isinstance(target, ast.Name) and target.id == "output_dir" for target in node.targets
+        ):
+            node.value = ast.Constant(value=str(Path(root) / "generated"))
+        statements.append(node)
+    scope = {"num_customers": num_customers, "anchor_date": "2026-09-01", "p_simulate_changes": simulate_changes}
+    with contextlib.redirect_stdout(io.StringIO()):
+        exec(compile(ast.fix_missing_locations(ast.Module(body=statements, type_ignores=[])), str(NOTEBOOK), "exec"), scope)
+    return scope
 
 
-class SampleDataChangeTests(unittest.TestCase):
-    def test_transactions_are_new_deterministic_events_in_both_formats(self):
-        baseline, baseline_csv, baseline_json = generate(0)
-        changed, changed_csv, changed_json = generate(1)
-        repeated, repeated_csv, repeated_json = generate(1)
+class SampleDataTests(unittest.TestCase):
+    def test_pipeline_passes_simulation_parameter_to_generator(self):
+        artifacts = NOTEBOOKS.parent
+        master_path = artifacts / "pipelines" / "e316df99-b1e8-b45a-430b-9968433f6858.DataPipeline" / "pipeline-content.json"
+        raw_path = artifacts / "pipelines" / "pl_jb_landing_raw.DataPipeline" / "pipeline-content.json"
+        master = json.loads(master_path.read_text(encoding="utf-8"))["properties"]
+        raw = json.loads(raw_path.read_text(encoding="utf-8"))["properties"]
+        self.assertEqual(master["parameters"]["p_simulate_changes"]["defaultValue"], 0)
+        self.assertEqual(raw["parameters"]["p_simulate_changes"]["defaultValue"], 0)
+        generate_activity = next(activity for activity in master["activities"] if activity["name"] == "Generate Data")
+        self.assertEqual(generate_activity["typeProperties"]["parameters"]["p_simulate_changes"]["value"],
+                         "@pipeline().parameters.p_simulate_changes")
+        self.assertEqual(raw["activities"][0]["typeProperties"]["parameters"]["p_simulate_changes"]["value"]["value"],
+                         "@pipeline().parameters.p_simulate_changes")
 
-        original = baseline["transactions"]
-        updated = changed["transactions"]
-        self.assertEqual(updated[:len(original)], original)
-        self.assertEqual(updated, repeated["transactions"])
-        extra = updated[len(original):]
-        self.assertEqual(len(extra), 7)
-        self.assertEqual([tx["AccountID"] for tx in extra], [2001] * 3 + [2002] * 4)
-        self.assertEqual([tx["Amount"] for tx in extra], [
-            "1.00", "2.00", "3.00", "4.00", "5.00", "6.00", "7.00",
-        ])
-        original_ids = {tx["TransactionID"] for tx in original}
-        extra_ids = {tx["TransactionID"] for tx in extra}
-        self.assertEqual(len(extra_ids), 7)
-        self.assertTrue(original_ids.isdisjoint(extra_ids))
-        self.assertEqual(len({tx["TransactionID"] for tx in updated}), len(updated))
+    def test_deterministic_rows_and_matching_ledger_formats(self):
+        with tempfile.TemporaryDirectory() as first, tempfile.TemporaryDirectory() as second:
+            one = generate(first)
+            two = generate(second)
+            self.assertEqual(one["transaction_rows"], two["transaction_rows"])
+            self.assertEqual(len(one["customer_rows"]), 7)
+            self.assertEqual(len({row[0] for row in one["transaction_rows"]}), len(one["transaction_rows"]))
+            with next((Path(first) / "generated").glob("Transaction_Ledger_*.csv")).open(encoding="utf-8", newline="") as file:
+                csv_rows = list(csv.DictReader(file))
+            with next((Path(first) / "generated").glob("Transaction_Ledger_*.json")).open(encoding="utf-8") as file:
+                documents = [json.loads(line) for line in file]
+            json_rows = [
+                {key: str(value) for key, value in row.items()}
+                for document in documents
+                for batch in document["Data"]["TransactionBatches"]
+                for row in batch
+            ]
+            self.assertTrue(all(len(batch) <= 5 for document in documents for batch in document["Data"]["TransactionBatches"]))
+            self.assertEqual(sorted(csv_rows, key=lambda row: int(row["TransactionID"])),
+                             sorted(json_rows, key=lambda row: int(row["TransactionID"])))
+            self.assertEqual(len(csv_rows), len(one["transaction_rows"]))
 
-        by_id = lambda rows: sorted(rows, key=lambda row: int(row["TransactionID"]))
-        self.assertEqual(by_id(baseline_csv), by_id(baseline_json))
-        self.assertEqual(by_id(changed_csv), by_id(changed_json))
-        self.assertEqual(changed_csv, repeated_csv)
-        self.assertEqual(changed_json, repeated_json)
-        self.assertEqual(changed_csv[:len(baseline_csv)], baseline_csv)
-        self.assertEqual(
-            {int(row["TransactionID"]) for row in changed_csv} - original_ids, extra_ids
-        )
+    def test_nonpositive_customer_count_is_rejected(self):
+        with tempfile.TemporaryDirectory() as root:
+            with self.assertRaisesRegex(ValueError, "num_customers must be positive"):
+                generate(root, 0)
+
+    def test_change_scenario_is_reproducible_and_adds_seven_events(self):
+        with tempfile.TemporaryDirectory() as first, tempfile.TemporaryDirectory() as second, tempfile.TemporaryDirectory() as third:
+            base = generate(first)
+            changed = generate(second, simulate_changes=1)
+            repeat = generate(third, simulate_changes=1)
+            self.assertNotEqual(base["customer_rows"][0], changed["customer_rows"][0])
+            self.assertEqual(base["customer_rows"][1:], changed["customer_rows"][1:])
+            self.assertEqual(changed["transaction_rows"][:len(base["transaction_rows"])], base["transaction_rows"])
+            self.assertEqual(len(changed["transaction_rows"]) - len(base["transaction_rows"]), 7)
+            self.assertEqual(changed["transaction_rows"], repeat["transaction_rows"])
+            self.assertEqual(changed["customer_rows"], repeat["customer_rows"])
+            with next((Path(second) / "generated").glob("Transaction_Ledger_*.csv")).open(encoding="utf-8", newline="") as file:
+                csv_rows = list(csv.DictReader(file))
+            with next((Path(second) / "generated").glob("Transaction_Ledger_*.json")).open(encoding="utf-8") as file:
+                json_rows = [{key: str(value) for key, value in row.items()} for line in file
+                             for batch in json.loads(line)["Data"]["TransactionBatches"] for row in batch]
+            self.assertEqual(sorted(csv_rows, key=lambda row: int(row["TransactionID"])),
+                             sorted(json_rows, key=lambda row: int(row["TransactionID"])))
+        with tempfile.TemporaryDirectory() as root:
+            with self.assertRaisesRegex(ValueError, "at least two"):
+                generate(root, num_customers=1, simulate_changes=1)
 
 
 if __name__ == "__main__":
