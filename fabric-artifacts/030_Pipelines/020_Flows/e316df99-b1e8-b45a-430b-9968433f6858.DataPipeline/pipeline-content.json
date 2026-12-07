@@ -4,7 +4,12 @@
       {
         "type": "InvokePipeline",
         "typeProperties": {
-          "parameters": {},
+          "parameters": {
+            "p_load_date": {
+              "value": "@variables('v_load_date')",
+              "type": "Expression"
+            }
+          },
           "waitOnCompletion": true,
           "workspaceId": "00000000-0000-0000-0000-000000000000",
           "pipelineId": "7f96d73c-3b59-4573-b3a6-350165eeb1ab",
@@ -59,12 +64,28 @@
           "secureOutput": false
         },
         "name": "Generate Data",
-        "dependsOn": []
+        "dependsOn": [
+          {
+            "activity": "Set Variable v_load_date",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ]
       },
       {
         "type": "InvokePipeline",
         "typeProperties": {
-          "parameters": {},
+          "parameters": {
+            "p_dbt_archive_sha256": {
+              "value": "@pipeline().parameters.p_dbt_archive_sha256",
+              "type": "Expression"
+            },
+            "p_require_metadata_refresh": {
+              "value": "@pipeline().parameters.p_require_metadata_refresh",
+              "type": "Expression"
+            }
+          },
           "waitOnCompletion": true,
           "workspaceId": "00000000-0000-0000-0000-000000000000",
           "pipelineId": "f3cf59a1-9aa5-4b8c-a887-bda4888c908d",
@@ -118,6 +139,18 @@
             ]
           }
         ]
+      },
+      {
+        "type": "SetVariable",
+        "typeProperties": {
+          "variableName": "v_load_date",
+          "value": {
+            "value": "@if(empty(pipeline().parameters.p_load_date), formatDateTime(convertFromUtc(utcNow(), 'Central Europe Standard Time'), 'yyyyMMdd'), pipeline().parameters.p_load_date)",
+            "type": "Expression"
+          }
+        },
+        "name": "Set Variable v_load_date",
+        "dependsOn": []
       }
     ],
     "parameters": {
@@ -128,6 +161,23 @@
       "p_simulate_changes": {
         "type": "int",
         "defaultValue": 0
+      },
+      "p_load_date": {
+        "type": "string",
+        "defaultValue": ""
+      },
+      "p_dbt_archive_sha256": {
+        "type": "string",
+        "defaultValue": ""
+      },
+      "p_require_metadata_refresh": {
+        "type": "int",
+        "defaultValue": 1
+      }
+    },
+    "variables": {
+      "v_load_date": {
+        "type": "String"
       }
     }
   }

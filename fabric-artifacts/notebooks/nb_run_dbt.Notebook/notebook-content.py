@@ -51,6 +51,8 @@ dbt_subfolder = globals().get('dbt_subfolder', 'dbt_oyster_demo_test_core')
 dbt_command = globals().get('dbt_command', 'build')
 dbt_args = globals().get('dbt_args', '')  # pl. '--select b_oys_customer'
 dbt_server = globals().get('dbt_server', '')  # Warehouse SQL endpoint hostname.
+p_dbt_archive_sha256 = globals().get('p_dbt_archive_sha256', '')
+p_require_metadata_refresh = globals().get('p_require_metadata_refresh', 1)
 
 # METADATA ********************
 
@@ -75,13 +77,17 @@ dbt_server = globals().get('dbt_server', '')  # Warehouse SQL endpoint hostname.
 
 import os
 import sys
+import hashlib
+import json
+import csv
 import shutil
 import shlex
 import subprocess
 import textwrap
 import time
+import urllib.request
 import zipfile
-from notebookutils import credentials
+from notebookutils import credentials, runtime
 
 if not dbt_server:
     raise ValueError('Set dbt_server to the Warehouse SQL endpoint hostname.')
@@ -105,7 +111,24 @@ dbt_dir = '/tmp/oyster_path_core_dbt'
 if os.path.exists(dbt_dir):
     shutil.rmtree(dbt_dir)
 os.makedirs(dbt_dir, exist_ok=True)
-with zipfile.ZipFile('/lakehouse/default/Files/dbt/oyster-path-core-dbt.zip') as archive:
+archive_path = '/lakehouse/default/Files/dbt/oyster-path-core-dbt.zip'
+digest = hashlib.sha256()
+with open(archive_path, 'rb') as archive_file:
+    for chunk in iter(lambda: archive_file.read(1024 * 1024), b''):
+        digest.update(chunk)
+archive_sha256 = digest.hexdigest()
+print(f'dbt archive SHA-256: {archive_sha256}')
+expected_sha256 = str(p_dbt_archive_sha256).strip().lower()
+if expected_sha256 and expected_sha256 != archive_sha256:
+    raise ValueError(f'dbt archive SHA-256 mismatch: expected {expected_sha256}, got {archive_sha256}')
+with zipfile.ZipFile(archive_path) as archive:
+    if '_oyster_package_manifest.json' in archive.namelist():
+        manifest = json.loads(archive.read('_oyster_package_manifest.json'))
+        if manifest.get('version') != 1 or not manifest.get('git_commit'):
+            raise ValueError('Invalid dbt package manifest.')
+        print(f"dbt package Git commit: {manifest['git_commit']}")
+    else:
+        print('dbt archive has no Git provenance manifest (legacy package).')
     archive.extractall(dbt_dir)
 
 # 3. Validate dbt project and profile.
@@ -191,6 +214,77 @@ dbt_environment['FABRIC_SQL_ACCESS_TOKEN'] = sql_token
 dbt_environment['DBT_SERVER'] = dbt_server
 existing_pythonpath = dbt_environment.get('PYTHONPATH', '')
 dbt_environment['PYTHONPATH'] = dbt_dir if not existing_pythonpath else dbt_dir + os.pathsep + existing_pythonpath
+
+def refresh_landing_metadata(context, token, config_path, timeout_seconds=900):
+    workspace_id = context['defaultLakehouseWorkspaceId']
+    lakehouse_id = context['defaultLakehouseId']
+    if not workspace_id or not lakehouse_id:
+        raise ValueError('The dbt runner needs an attached default Lakehouse.')
+
+    with open(config_path, encoding='utf-8-sig', newline='') as config_file:
+        rows = list(csv.DictReader(config_file))
+    tables = sorted({
+        'ld_oys_' + row['source_object_name'].lower()
+        for row in rows
+        if row['is_active'] == '1' and row['is_active_delta'] == '1'
+    })
+    if not tables or len(tables) > 25:
+        raise ValueError('Expected between 1 and 25 active Landing tables for SQL metadata refresh.')
+
+    base = 'https://api.fabric.microsoft.com/v1'
+    headers = {'Authorization': f'Bearer {token}', 'Content-Type': 'application/json',
+               'x-ms-fabric-skill': 'sqldw-cli'}
+
+    def request(method, url, data=None):
+        body = json.dumps(data).encode('utf-8') if data is not None else None
+        req = urllib.request.Request(url, data=body, headers=headers, method=method)
+        with urllib.request.urlopen(req, timeout=60) as response:
+            raw = response.read()
+            return response.status, response.headers, json.loads(raw) if raw else None
+
+    _, _, lakehouse = request('GET', f'{base}/workspaces/{workspace_id}/lakehouses/{lakehouse_id}')
+    endpoint_id = lakehouse['properties']['sqlEndpointProperties']['id']
+    url = f'{base}/workspaces/{workspace_id}/sqlEndpoints/{endpoint_id}/refreshMetadata'
+    status, response_headers, result = request(
+        'POST', url, {'tables': [{'schema': 'dbo', 'tableNames': tables}]}
+    )
+    if status == 202:
+        operation_id = response_headers.get('x-ms-operation-id')
+        if not operation_id:
+            raise RuntimeError('SQL metadata refresh did not return an operation ID.')
+        operation_url = f'{base}/operations/{operation_id}'
+        deadline = time.monotonic() + timeout_seconds
+        while True:
+            delay = int(response_headers.get('Retry-After', '5'))
+            if time.monotonic() + delay >= deadline:
+                raise TimeoutError(f'SQL metadata refresh still running: {operation_id}')
+            time.sleep(delay)
+            _, response_headers, operation = request('GET', operation_url)
+            if operation['status'] == 'Succeeded':
+                _, _, result = request('GET', operation_url + '/result')
+                break
+            if operation['status'] in ('Failed', 'Cancelled'):
+                raise RuntimeError(f'SQL metadata refresh failed: {operation}')
+    elif status != 200:
+        raise RuntimeError(f'Unexpected SQL metadata refresh status: {status}')
+
+    statuses = result['value']
+    actual = {entry['tableName'].split('.')[-1].strip('[]').lower(): entry for entry in statuses}
+    for table in tables:
+        if table not in actual or actual[table]['status'] != 'Success':
+            raise RuntimeError(f'SQL metadata refresh did not succeed for {table}: {actual.get(table)}')
+    print(f'SQL metadata refresh succeeded for {len(tables)} Landing tables.')
+
+
+if p_require_metadata_refresh not in (0, 1):
+    raise ValueError('p_require_metadata_refresh must be 0 or 1.')
+if p_require_metadata_refresh == 1:
+    refresh_landing_metadata(
+        runtime.context, credentials.getToken('pbi'),
+        '/lakehouse/default/Files/config/oyster_path_core/load_config.csv',
+    )
+else:
+    print('WARNING: SQL metadata refresh gate is disabled; Landing freshness is not verified.')
 
 # 8. Run dbt.
 def run_dbt(arguments):

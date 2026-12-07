@@ -30,6 +30,20 @@
             "dbt_args": {
               "value": "",
               "type": "string"
+            },
+            "p_dbt_archive_sha256": {
+              "value": {
+                "value": "@pipeline().parameters.p_dbt_archive_sha256",
+                "type": "Expression"
+              },
+              "type": "string"
+            },
+            "p_require_metadata_refresh": {
+              "value": {
+                "value": "@pipeline().parameters.p_require_metadata_refresh",
+                "type": "Expression"
+              },
+              "type": "int"
             }
           }
         },
@@ -43,6 +57,16 @@
         "name": "run_dbt",
         "dependsOn": []
       }
-    ]
+    ],
+    "parameters": {
+      "p_dbt_archive_sha256": {
+        "type": "string",
+        "defaultValue": ""
+      },
+      "p_require_metadata_refresh": {
+        "type": "int",
+        "defaultValue": 1
+      }
+    }
   }
 }
