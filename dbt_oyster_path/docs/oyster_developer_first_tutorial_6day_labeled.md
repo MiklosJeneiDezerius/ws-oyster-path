@@ -6,6 +6,11 @@
 > it. Start with the smallest working result and verify each acceptance check
 > before moving on.
 >
+> **Start coding here:** follow the [six-day incremental code path](#six-day-incremental-code-path).
+> It says which cell or file to add or replace, what to run, and what to check
+> after each change. The later detailed lessons are background and extension
+> material, not another sequence to paste over the working result.
+>
 > **Scope:** use the existing raw-data generator; do not build or modify its
 > data-generation notebook. Day 2 loads the four generated entities and
 > CustomerAddress into Landing Delta. CustomerAddress needs a supplied source
@@ -82,6 +87,8 @@ verified. See the verification boundary in the current implementation guide.
 
 ### Day 1 — Fabric workspace and Lakehouse
 
+**Code route:** [Day 1 resource boundary](#code-day-1-verify-the-development-boundary).
+
 **Core path (0–2 hours)**
 
 1. Read the Oyster business story and agree on the source-to-Landing boundary (`Before Part 0`).
@@ -99,6 +106,8 @@ verified. See the verification boundary in the current implementation guide.
 
 ### Day 2 — Load all required entities to Landing Delta
 
+**Code route:** [Day 2 read, write, parameterize and validate](#code-day-2-read-a-file-write-delta-then-parameterize).
+
 **Core path (0–2 hours)**
 
 1. Start from the workspace and `lh_oyster_path` Lakehouse accepted on Day 1.
@@ -107,7 +116,7 @@ verified. See the verification boundary in the current implementation guide.
 4. Run the supplied `nb_generate_deterministic_sample_data` notebook without modifying it; it creates those four entity files, not CustomerAddress.
 5. Provide a complete `CustomerAdress_<batch timestamp>_core.csv` source with `AddressID`, `CustomerID`, `AddressType`, `Country`, `PostalCode`, `City`, `Street`, and `HouseNumber`, in the same raw-batch folder as the generated files.
 6. Extend the CSV loader's accepted entities and add an active `CustomerAdress` CSV row to `load_config.csv`. Align its physical target with dbt: the optional dbt source defaults to `ld_oys_customeraddress`, while deriving a table name from the misspelled file prefix `CustomerAdress` yields `ld_oys_customeradress`.
-7. Run the existing `pl_jb_landing_delta` pipeline with its default current-date cutoff after the address loader/configuration changes are in place.
+7. Run the accepted extended loader manually for all five entities as shown in the code route, or run the existing `pl_jb_landing_delta` pipeline after the address loader/configuration changes are in place. Developing the pipeline from individual activities is deferred to Day 6.
 8. Verify all five output tables in Lakehouse Tables: `ld_oys_customer`, `ld_oys_customeraddress`, `ld_oys_account`, `ld_oys_debitcard`, and `ld_oys_transaction_ledger`. Each must be queryable and contain data. This is the Day 2 acceptance gate.
 
 **Current implementation gap:** the checked-in generator, load configuration,
@@ -129,6 +138,8 @@ listed in the dbt source contract.
 
 ### Day 3 — Establish dbt and describe the sources
 
+**Code route:** [Day 3 environment, connection and source registration](#code-day-3-make-dbt-connect-then-register-and-inspect-sources).
+
 **Core path (0–2 hours)**
 
 1. Create the isolated Python environment and initialize the dbt project (`Part I`, Iterations 1–4).
@@ -148,6 +159,8 @@ listed in the dbt source contract.
 
 ### Day 4 — Build and verify Bronze history
 
+**Code route:** [Day 4 projection, types, tests and history](#code-day-4-build-one-bronze-model-then-introduce-history).
+
 **Core path (0–2 hours)**
 
 1. Create the minimum Bronze current-state models for the selected entities (`Part VI`, beginning with Iteration 22).
@@ -166,6 +179,8 @@ listed in the dbt source contract.
 **Do not pull into Day 4 core:** full Silver/Gold modelling or complex deletion/conflict demonstrations.
 
 ### Day 5 — Build the Silver business model
+
+**Code route:** [Day 5 intervals, keys and measured joins](#code-day-5-build-silver-from-inspectable-joins).
 
 **Core path (0–2 hours)**
 
@@ -190,6 +205,8 @@ listed in the dbt source contract.
 **Do not pull into Day 5 core:** every dimensional edge case, full Gold coverage, or the semantic model/report.
 
 ### Day 6 — Deliver and run the end-to-end demo
+
+**Code route:** [Day 6 Gold calculations and incremental orchestration](#code-day-6-develop-gold-then-automate-the-accepted-steps).
 
 **Core path (0–2 hours)**
 
@@ -224,6 +241,1416 @@ Use these section boundaries when teaching from the detailed material:
 
 ---
 
+
+## Six-day incremental code path
+
+This is the hands-on route through all six days. Do not start by pasting a
+complete framework: get one observable result, change one responsibility, and
+run it again. The existing project already contains the later stages; in this
+checkout, inspect those files before editing and retain their additional logic.
+Use a training branch, an approved development workspace/Lakehouse, and a
+**separate, empty development Warehouse** for the first snapshot run. Never
+reconfigure an existing snapshot table for an intermediate exercise.
+
+The examples remain in English to match the repository's code and contracts.
+Each step specifies **Change**, **Run**, and **Check**. A replacement replaces
+the named cell/query, not the whole notebook or project. Notebook cells are
+executed top to bottom; after a parameter change, rerun every dependent cell.
+Do not append an older parameter assignment below the Fabric parameter cell.
+
+| Day | Incremental coding route |
+|---|---|
+| 1 | [Verify the development boundary](#code-day-1-verify-the-development-boundary) |
+| 2 | [Read a file, write Delta, then parameterize](#code-day-2-read-a-file-write-delta-then-parameterize) |
+| 3 | [Make dbt connect, then register and inspect sources](#code-day-3-make-dbt-connect-then-register-and-inspect-sources) |
+| 4 | [Build one Bronze model, then introduce history](#code-day-4-build-one-bronze-model-then-introduce-history) |
+| 5 | [Build Silver from inspectable joins](#code-day-5-build-silver-from-inspectable-joins) |
+| 6 | [Develop Gold, then automate the accepted steps](#code-day-6-develop-gold-then-automate-the-accepted-steps) |
+
+**Timebox:** the six-day gates above still apply. Rebuilding every component
+from scratch is a deeper exercise, not a promise that all code below fits in
+six two-hour sessions. Use the checked-in implementation for an accepted
+capability and reserve its reconstruction/negative tests for the remaining time.
+Do not skip the five-table Landing gate to keep to a time estimate.
+
+**Execution boundaries**
+
+- **Local PowerShell:** repository and dbt commands; use Windows paths.
+- **Fabric PySpark notebook:** built-in `spark`, `display`, and `notebookutils`;
+  `Files/...` paths belong to the attached Lakehouse, not the local checkout.
+- **dbt SQL/YAML files:** edit in VS Code; dbt renders Jinja and runs T-SQL
+  against the Warehouse. Do not paste these files into a Spark SQL cell.
+- **Fabric pipeline designer:** add activities and expressions only after the
+  corresponding notebook or dbt command has passed its manual check.
+- This chapter documents changes to make in training. It does **not** mean
+  those notebook/pipeline changes have already been deployed by reading it.
+
+### Code Day 1. Verify the development boundary
+
+#### D1.1. Confirm the resources before writing data
+
+**Change:** no application code yet. In Fabric, use the approved capacity-backed
+development workspace and create or confirm `lh_oyster_path`. Confirm your
+access. Do not create a duplicate Lakehouse, change permissions, or attach a
+production Lakehouse for this exercise.
+
+**Run:** open the Lakehouse and inspect its **Files** and **Tables** areas.
+
+**Check:** record which workspace/Lakehouse you will use on Day 2. There is
+deliberately no data generation, notebook execution, or dbt installation on
+Day 1. Those are different increments.
+
+### Code Day 2. Read a file, write Delta, then parameterize
+
+#### D2.1. Establish the notebook context and inspect one delivery
+
+**Change:** run the supplied
+[generator](../../fabric-artifacts/notebooks/nb_generate_deterministic_sample_data.Notebook/notebook-content.py)
+unchanged in the development workspace. Then create a separate training
+PySpark notebook named `nb_landing_delta_walkthrough`; attach `lh_oyster_path`
+as its default Lakehouse. Do not replace the checked-in loader with the first
+experiment.
+
+If configuring the attachment in code, place this in the **first** cell,
+before Spark starts. Do not freeze/skip this cell.
+
+> **[CORE]**
+```python
+%%configure
+{
+    "defaultLakehouse": {
+        "name": "lh_oyster_path"
+    }
+}
+```
+
+**Run:** add an inspection cell after it.
+
+> **[CORE]**
+```python
+for entry in notebookutils.fs.ls("Files/oyster/landing_raw"):
+    print(entry.name, entry.isDir)
+```
+
+**Check:** choose the completed delivery made by the generator. Inspect its
+files in the Lakehouse UI. A folder being newest does not prove it is complete.
+Copy the exact Customer CSV **relative path** for the next step.
+
+#### D2.2. Read one file; do not write anything yet
+
+**Change:** add a reader cell. Replace the angle-bracket path with the actual
+file path copied in D2.1; the generator's folder timestamp is not a Python
+variable shared with this notebook.
+
+> **[CORE]**
+```python
+source_path = "Files/oyster/landing_raw/<batch>/Customer_<batch>_core.csv"
+df = (
+    spark.read.format("csv")
+    .option("header", "true")
+    .option("inferSchema", "false")
+    .option("mode", "FAILFAST")
+    .load(source_path)
+)
+display(df.limit(10))
+df.printSchema()
+source_count = df.count()
+if source_count == 0:
+    raise ValueError(f"No data rows in {source_path}")
+print(f"Source rows: {source_count}")
+```
+
+**Run:** only this reader cell.
+
+**Check:** see `CustomerID`, `FirstName`, and `LastName`, all strings. Fix an
+incorrect path or header now; do not add a pipeline to diagnose a file read.
+The early Spark reader is a mechanism probe, not the final CSV validator.
+
+#### D2.3. Add a Delta write and a separate read-back
+
+**Change:** add a writer cell below the working reader. The first target has
+a training-only name so an incomplete experiment cannot overwrite a dbt source.
+
+> **[CORE]**
+```python
+target_table = "tutorial_ld_oys_customer"
+df.write.format("delta").mode("overwrite").saveAsTable(target_table)
+```
+
+**Run:** the writer, then a new verification cell.
+
+> **[CORE]**
+```python
+loaded = spark.table(target_table)
+loaded_count = loaded.count()
+if loaded_count != source_count:
+    raise ValueError(f"Source/target count mismatch: {source_count}/{loaded_count}")
+display(loaded.limit(10))
+print(f"Verified {loaded_count} rows in {target_table}")
+```
+
+**Check:** the table appears under **Tables**; the CSV still exists under
+**Files**. Rerun the same three cells: the count must not double. This proves
+overwrite behavior for this input, not business-key uniqueness or SCD2.
+
+#### D2.4. Introduce inputs only after the literal read/write works
+
+**Change:** add one cell after `%%configure`, before the reader, and use
+**Toggle parameter cell** in Fabric. Replace `<batch>` with the chosen folder.
+These are training inputs; `p_batch_folder` and `p_target_table` are not CSV
+loader parameters in the current production contract.
+
+> **[CORE]**
+```python
+p_root_path = "Files/oyster/landing_raw"
+p_batch_folder = "<batch>"
+p_in_table_name = "Customer"
+p_target_table = "tutorial_ld_oys_customer"
+```
+
+Replace the reader cell's literal `source_path` assignment with this path
+resolution code. Keep the reader below it, unchanged. Remove the literal
+`target_table` assignment from the writer and replace it with
+`target_table = p_target_table`.
+
+> **[CORE]**
+```python
+if not p_root_path or not p_batch_folder or not p_in_table_name or not p_target_table:
+    raise ValueError("Root, batch folder, source entity and target table are required")
+batch_path = f"{p_root_path.rstrip('/')}/{p_batch_folder}"
+matches = [
+    entry.name for entry in notebookutils.fs.ls(batch_path)
+    if not entry.isDir
+    and entry.name.startswith(f"{p_in_table_name}_")
+    and entry.name.endswith("_core.csv")
+]
+if len(matches) != 1:
+    raise ValueError(
+        f"Expected exactly one {p_in_table_name} CSV in {batch_path}; found {matches}"
+    )
+source_path = f"{batch_path}/{matches[0]}"
+print(f"{source_path} -> {p_target_table}")
+```
+
+**Run:** change only the parameter cell to `p_in_table_name = "Account"` and
+`p_target_table = "tutorial_ld_oys_account"`. Rerun resolution, read, write,
+and verification, in that order.
+
+**Check:** the same logic now reads Account and writes a different table.
+Set the entity to `DoesNotExist`: resolution must fail **before** the writer.
+Restore Account afterwards. No parameter should be reassigned in a later cell.
+
+#### D2.5. Replace free-form destinations with the source contract
+
+**Change:** after the parameter experiment, stop adding features to the
+training notebook. Continue in a development copy of the real
+[CSV loader](../../fabric-artifacts/notebooks/nb_csv_load_source_to_ld.Notebook/notebook-content.py).
+It already implements the strict parser and latest-key reconstruction that
+the simple Spark reader does not. Keep its configuration and parameter cells:
+
+> **[CORE]**
+```python
+p_load_date = ""
+p_batch_upper_bound = ""
+p_root_path = "Files/oyster/landing_raw"
+p_in_table_name = "Customer"
+p_debug = 1
+```
+
+**What changed:** `p_root_path` locates raw Landing files; `p_in_table_name`
+selects the entity. The output is now derived, not a caller-supplied arbitrary
+table. `p_load_date` is an inclusive `yyyyMMdd` cutoff;
+`p_batch_upper_bound` is an optional `yyyyMMddHHmmss` upper timestamp.
+The loader considers **all** eligible batches, not only one folder.
+`p_batch_folder` belongs to the resolver/pipeline, not this notebook.
+
+Extend the existing `core_tables` mapping with the address entry. The complete
+mapping is below so there is no implied address-generation code.
+
+> **[CORE]**
+```python
+core_tables = {
+    "Customer": ("CustomerID", ["CustomerID", "FirstName", "LastName"]),
+    "CustomerAdress": (
+        "AddressID",
+        ["AddressID", "CustomerID", "AddressType", "Country",
+         "PostalCode", "City", "Street", "HouseNumber"],
+    ),
+    "Account": ("AccountID", ["AccountID", "CustomerID", "Balance"]),
+    "DebitCard": ("CardID", ["CardID", "AccountID", "CardTier"]),
+    "Transaction_Ledger": (
+        "TransactionID", ["TransactionID", "AccountID", "Amount", "Timestamp"],
+    ),
+}
+```
+
+Replace the existing `table_name = ...` line, not the writer, with:
+
+> **[CORE]**
+```python
+table_name = (
+    "ld_oys_customeraddress"
+    if p_in_table_name == "CustomerAdress"
+    else f"ld_oys_{p_in_table_name.lower()}"
+)
+```
+
+`CustomerAdress` is the supplied filename/configuration prefix, including its
+spelling; `ld_oys_customeraddress` is the canonical dbt table. Do not let a
+silent lowercase conversion choose a different address target.
+
+**Run:** first select Customer, with debug enabled. Do not overwrite any
+shared/prod table; this is the dedicated training Lakehouse.
+
+**Check:** the input selector rejects an unsupported entity. The output keeps
+the existing loader's `m_*` metadata and current latest-key behavior. Do not
+replace those with the older `meta_*` snippets in the background lessons.
+
+#### D2.6. Inspect and test the parser before the writer
+
+**Change:** in the development notebook, split the existing main cell just
+before its `schema = StructType(...)` line. The first code cell now ends after
+the existing `if not rows: raise ...` guard; the second retains DataFrame
+creation, ranking, metadata, and the final write. Do not duplicate the parser.
+Add this small diagnostic at the end of the first code cell:
+
+> **[CORE]**
+```python
+print(f"Validated {len(rows)} raw rows for {p_in_table_name}")
+print(f"Required business columns: {required_columns}")
+print(f"Target: {p_in_table_name}")
+```
+
+**Run:** the parser cell without running the writer. It already parses each
+eligible CSV using `csv.DictReader`, checks required/duplicate headers, rejects
+malformed field counts and blank business keys, and retains source row numbers.
+
+**Check:** use a separate disposable raw folder to test a missing required
+column, a blank key, and an empty delivery. Each must raise an explicit error
+before any Delta overwrite. Do not corrupt the accepted delivery to do this.
+Restore the accepted root/entity/bound parameters after each negative test.
+Its `rows` value is intentionally small-data/driver-side, not a scalable design.
+
+#### D2.7. Add ranking, lineage and persisted-output checks
+
+**Change:** inspect the next existing cell. Its ranking resolves repeated keys;
+this is the actual mechanism, not a single-batch `dropDuplicates`:
+
+> **[REFERENCE ONLY]**
+```python
+latest = Window.partitionBy(business_key).orderBy(
+    desc("m_source_dttm"), desc("m_source_file"), col("_source_row").cast("long").desc(),
+)
+output = (
+    raw.withColumn("_rn", row_number().over(latest))
+    .filter(col("_rn") == 1)
+    .drop("_rn", "_source_row")
+    .withColumn("m_valid_dt", lit(valid_date.strftime("%Y-%m-%d")))
+    .withColumn("m_company_cd", lit("oyster"))
+    .withColumn("m_source_system_cd", lit("oys"))
+    .withColumn("m_table_nm", lit(p_in_table_name))
+    .withColumn("m_loaded_at_dttm", current_timestamp())
+)
+```
+
+Keep its existing Delta overwrite. Append a verification cell:
+
+> **[CORE]**
+```python
+loaded = spark.table(table_name)
+expected_count = output.count()
+actual_count = loaded.count()
+if actual_count == 0 or actual_count != expected_count:
+    raise ValueError(f"{table_name}: expected {expected_count}, loaded {actual_count}")
+if loaded.select(business_key).distinct().count() != actual_count:
+    raise ValueError(f"{table_name}: duplicate business keys after ranking")
+display(loaded.groupBy("m_source_dttm", "m_source_file").count())
+print(f"Verified {actual_count} rows in {table_name}")
+```
+
+**Run:** the complete notebook twice for unchanged Customer input.
+
+**Check:** row counts and business values remain stable. Load timestamps may
+change. A key missing only from the latest CSV can remain because older files
+are included; do not describe this algorithm as latest-full-extract deletion.
+
+#### D2.8. Supply CustomerAddress, then exercise all five entities
+
+**Change:** obtain the complete address extract from the training input
+provider. The generator does **not** create it. Put
+`CustomerAdress_<batch timestamp>_core.csv` in the accepted raw batch folder.
+It must have all eight D2.5 fields, populated `AddressID`/`CustomerID` keys and
+customer references consistent with the accepted Customer data.
+
+**Run:** select each entity in the loader parameter cell and run all its cells,
+one entity at a time: Customer, CustomerAdress, Account, DebitCard,
+Transaction_Ledger. Set `p_batch_upper_bound` to the accepted folder timestamp
+normalized to 14 digits so a later delivery cannot enter during this check.
+Then run this separate acceptance cell:
+
+> **[CORE]**
+```python
+required_targets = {
+    "ld_oys_customer": "CustomerID",
+    "ld_oys_customeraddress": "AddressID",
+    "ld_oys_account": "AccountID",
+    "ld_oys_debitcard": "CardID",
+    "ld_oys_transaction_ledger": "TransactionID",
+}
+from pyspark.sql import functions as F
+
+for name, key in required_targets.items():
+    current = spark.table(name)
+    count = current.count()
+    invalid_keys = current.filter(
+        F.col(key).isNull() | (F.trim(F.col(key)) == "")
+    ).count()
+    if count == 0 or invalid_keys or current.select(key).distinct().count() != count:
+        raise ValueError(f"{name}: empty table, invalid key or duplicate key")
+    print(f"{name}: {count} rows")
+```
+
+**Check:** five nonempty, unique-key Delta tables exist. If the address source
+is missing, stop here; neither a generated empty address table nor disabling
+the address model satisfies the Day 2 gate. Pipeline automation comes on Day 6,
+after these manual inputs and outputs work.
+
+### Code Day 3. Make dbt connect, then register and inspect sources
+
+#### D3.1. Establish one local interpreter before invoking dbt
+
+**Change:** in PowerShell at the repository root, create a virtual environment
+if one does not already exist. Reuse an existing compatible project environment;
+do not overwrite it. These dependency constraints match the checked-in runner.
+
+> **[CORE]**
+```powershell
+python -m venv .venv
+if ($LASTEXITCODE -ne 0) { throw "Virtual environment creation failed" }
+.\.venv\Scripts\python.exe -m pip install "dbt-fabric==1.11.1" "dbt-core<1.12"
+if ($LASTEXITCODE -ne 0) { throw "dbt installation failed" }
+.\.venv\Scripts\python.exe -m pip check
+if ($LASTEXITCODE -ne 0) { throw "Dependency check failed" }
+.\.venv\Scripts\dbt.exe --version
+```
+
+**Run:** these commands once. For the later examples, activate the environment
+and enter the existing project; do not run `dbt init` over this checkout.
+
+> **[CORE]**
+```powershell
+.\.venv\Scripts\Activate.ps1
+Set-Location .\dbt_oyster_path
+```
+
+**Check:** `dbt --version` resolves to the same environment. If activation is
+blocked, use `..\.venv\Scripts\dbt.exe` instead of `dbt` in subsequent commands;
+changing the machine's execution policy is not required.
+
+#### D3.2. Connect first; do not debug authentication through a model
+
+**Change:** use the existing [profile](../profiles.yml). In the same terminal,
+replace the endpoint and Warehouse values below with the approved **development**
+resources. Create/confirm the empty training Warehouse in Fabric before this
+step; the runner and a pipeline name containing "create" do not provision it.
+
+> **[CORE]**
+```powershell
+$env:DBT_SERVER = "<development Warehouse SQL endpoint hostname>"
+$env:DBT_DATABASE = "<empty development Warehouse name>"
+$env:DBT_SOURCE_DATABASE = "lh_oyster_path"
+$env:DBT_ADDRESS_TABLE = "ld_oys_customeraddress"
+$env:DBT_TARGET = "dev"
+$DbtVars = '{include_address: true}'
+dbt debug --profiles-dir .
+if ($LASTEXITCODE -ne 0) { throw "Stop: dbt cannot connect to the development Warehouse" }
+```
+
+**Run:** authenticate with the organization's approved CLI sign-in process
+before `dbt debug`. The identity needs Warehouse write access and read access
+to the Lakehouse SQL endpoint; ODBC Driver 18 must be installed.
+
+**Check:** a successful connection test. Environment variables apply only to
+this terminal; re-establish them in a new terminal. Every build/show/test below
+uses `$DbtVars` because CustomerAddress is part of this learning path.
+
+#### D3.3. Register physical sources before adding transformations
+
+**Change:** inspect
+[src_landing_delta_core.yml](../models/000_source/src_landing_delta_core.yml).
+In a new learning project, add this file; in this checkout, preserve its
+existing definitions. This is the complete minimal five-source registration:
+
+> **[CORE]**
+```yaml
+version: 2
+sources:
+  - name: landing_delta_core
+    database: "{{ env_var('DBT_SOURCE_DATABASE', 'lh_oyster_path') }}"
+    schema: dbo
+    tables:
+      - name: customer
+        identifier: ld_oys_customer
+      - name: customeraddress
+        identifier: "{{ env_var('DBT_ADDRESS_TABLE', 'ld_oys_customeraddress') }}"
+        config:
+          enabled: "{{ var('include_address', false) }}"
+      - name: account
+        identifier: ld_oys_account
+      - name: debitcard
+        identifier: ld_oys_debitcard
+      - name: transaction
+        identifier: ld_oys_transaction_ledger
+```
+
+**Run:** parse first, without creating any model.
+
+> **[CORE]**
+```powershell
+dbt parse --profiles-dir . --vars $DbtVars
+if ($LASTEXITCODE -ne 0) { throw "Stop: source/project parsing failed" }
+dbt ls --profiles-dir . --resource-type source --vars $DbtVars
+```
+
+**Check:** all five sources are enabled. A parse proves configuration, not
+physical table existence, current rows, or endpoint freshness.
+
+#### D3.4. Prove SQL visibility before adding Bronze
+
+**Change:** none to models. Refresh the Lakehouse SQL analytics endpoint
+metadata after Landing writes using the supported Fabric endpoint refresh
+operation. The current [runner](../../fabric-artifacts/notebooks/nb_run_dbt.Notebook/notebook-content.py)
+implements the automated gate; D6.5 extends its address-table mapping.
+Keep `p_require_metadata_refresh=1` for the eventual pipeline. A refresh with
+`NotRun`, failure or a missing per-table result is **not** acceptance.
+
+**Run:** after refresh, inspect the SQL-side rows via the registered sources:
+
+> **[CORE]**
+```powershell
+$sourceCheck = @'
+select 'customer' as entity, count_big(*) as row_count from {{ source('landing_delta_core', 'customer') }}
+union all select 'customeraddress', count_big(*) from {{ source('landing_delta_core', 'customeraddress') }}
+union all select 'account', count_big(*) from {{ source('landing_delta_core', 'account') }}
+union all select 'debitcard', count_big(*) from {{ source('landing_delta_core', 'debitcard') }}
+union all select 'transaction', count_big(*) from {{ source('landing_delta_core', 'transaction') }}
+'@
+dbt show --profiles-dir . --inline $sourceCheck --limit 5 --vars $DbtVars
+if ($LASTEXITCODE -ne 0) { throw "Stop: Landing sources are not queryable through SQL" }
+```
+
+**Check:** compare each SQL count with the Spark counts recorded in D2.8.
+Also compare a known business value and the latest `m_source_dttm`/source
+filename for the selected batch. An unchanged count alone cannot detect an
+old batch with changed attributes. Do not use a fixed sleep or a successful
+`dbt parse` as a substitute for synchronization.
+
+### Code Day 4. Build one Bronze model, then introduce history
+
+#### D4.1. Start with a source projection, not a snapshot framework
+
+**Change:** inspect [b_oys_customer.sql](../models/010_bronze/b_oys_customer.sql).
+In a fresh training project, start that model with the following query. In
+this existing checkout, use it as an inline probe instead of removing the
+model's already-required output columns.
+
+> **[CORE]**
+```sql
+SELECT
+    [CustomerID],
+    [FirstName],
+    [LastName]
+FROM {{ source('landing_delta_core', 'customer') }}
+```
+
+**Run:** from the same Day 3 PowerShell terminal:
+
+> **[CORE]**
+```powershell
+dbt show --profiles-dir . --inline "select CustomerID, FirstName, LastName from {{ source('landing_delta_core', 'customer') }}" --vars $DbtVars
+if ($LASTEXITCODE -ne 0) { throw "Stop: Customer source projection failed" }
+```
+
+**Check:** this is the SQL-side version of the original file read. Keep its
+row count and a sample customer for the next projection; no history exists yet.
+
+#### D4.2. Add types and business names, then invocation metadata
+
+**Change:** in the training model, first replace the three select expressions
+with the following. Do not silently use `TRY_CAST` to turn a bad key into NULL.
+
+> **[CORE]**
+```sql
+    CAST([CustomerID] AS INT) AS [customer_id],
+    TRIM([FirstName]) AS [first_nm],
+    TRIM([LastName]) AS [last_nm]
+```
+
+**Run:** `dbt run --profiles-dir . --select b_oys_customer --vars $DbtVars`.
+Use `run`, not the whole-project `build`, while the model is incomplete.
+
+**Check:** one row per integer customer key, with the expected trimmed names.
+Only after that succeeds, replace the training file with the complete model:
+
+> **[CORE]**
+```sql
+{{ config(materialized='table') }}
+
+SELECT
+    CAST([CustomerID] AS INT) AS [customer_id],
+    TRIM([FirstName]) AS [first_nm],
+    TRIM([LastName]) AS [last_nm],
+    CAST('{{ invocation_id }}' AS VARCHAR(36)) AS [batch_id],
+    CAST(GETDATE() AS DATETIME2(6)) AS [ingested_dttm]
+FROM {{ source('landing_delta_core', 'customer') }}
+```
+
+**Run:** rerun only `b_oys_customer`, then inspect its output:
+
+> **[CORE]**
+```powershell
+dbt run --profiles-dir . --select b_oys_customer --vars $DbtVars
+if ($LASTEXITCODE -ne 0) { throw "Stop: Customer Bronze build failed" }
+dbt show --profiles-dir . --inline "select customer_id, first_nm, last_nm, batch_id, ingested_dttm from {{ ref('b_oys_customer') }}" --vars $DbtVars
+```
+
+**Check:** business values match the previous step. `batch_id` is the dbt
+invocation ID, not the raw batch timestamp. A repeated model run can change
+`batch_id` and `ingested_dttm` without a business change.
+
+#### D4.3. Add key tests before extending the graph
+
+**Change:** in a fresh project, add this customer entry under `models:` in
+[core_schema.yml](../models/core_schema.yml). In this checkout it already
+exists: inspect it instead of creating a second YAML declaration.
+
+> **[CORE]**
+```yaml
+version: 2
+models:
+  - name: b_oys_customer
+    data_tests:
+      - unique:
+          arguments:
+            column_name: "[customer_id]"
+    columns:
+      - name: customer_id
+        data_tests: [not_null]
+```
+
+**Run:** build/test only the accepted customer model.
+
+> **[CORE]**
+```powershell
+dbt build --profiles-dir . --select b_oys_customer --indirect-selection cautious --vars $DbtVars
+if ($LASTEXITCODE -ne 0) { throw "Stop: Customer model/key acceptance failed" }
+```
+
+**Check:** key tests pass against persisted output. The Landing guard and dbt
+test protect different boundaries; keep both.
+
+Now inspect the other checked-in [Bronze models](../models/010_bronze).
+They repeat the same source/projection/metadata pattern, not a new framework.
+For example, the transaction projection introduces decimal and timestamp types:
+
+> **[CORE]**
+```sql
+{{ config(materialized='table') }}
+
+SELECT
+    CAST([TransactionID] AS INT) AS [transaction_id],
+    CAST([AccountID] AS INT) AS [account_id],
+    CAST([Amount] AS DECIMAL(18, 4)) AS [transaction_amt],
+    CAST([Timestamp] AS DATETIME2(6)) AS [transaction_dttm],
+    CAST('{{ invocation_id }}' AS VARCHAR(36)) AS [batch_id],
+    CAST(GETDATE() AS DATETIME2(6)) AS [ingested_dttm]
+FROM {{ source('landing_delta_core', 'transaction') }}
+```
+
+**Run:** after inspecting/accepting each source-specific mapping, build all
+five Bronze tables and their key/relationship tests:
+
+> **[CORE]**
+```powershell
+dbt build --profiles-dir . --select path:models/010_bronze --indirect-selection cautious --vars $DbtVars
+if ($LASTEXITCODE -ne 0) { throw "Stop: Bronze table acceptance failed" }
+```
+
+**Check:** address keys/types match its supplied CSV. Do not add a required
+`IsActive` column to DebitCard: it is not in the current generator/loader contract.
+The current transaction model is a full current-state table, **not** an
+append-only incremental ledger.
+
+#### D4.4. Add one customer snapshot only after the current table works
+
+**Change:** in a fresh Warehouse, add/compare
+[b_oys_customer_history.sql](../snapshots/b_oys_customer_history.sql).
+This is the complete initial snapshot; use the repository's validity-column
+names from the beginning instead of renaming an existing snapshot later.
+
+> **[CORE]**
+```sql
+{% snapshot b_oys_customer_history %}
+{{ config(
+    target_database=var('target_snapshot_db'),
+    target_schema='core_bronze',
+    unique_key='customer_id',
+    strategy='check',
+    check_cols=['first_nm', 'last_nm'],
+    hard_deletes='invalidate',
+    snapshot_meta_column_names={
+        'dbt_valid_from': 'm_valid_from_dttm',
+        'dbt_valid_to': 'm_valid_to_dttm',
+        'dbt_scd_id': 'm_scd_id',
+        'dbt_updated_at': 'm_update_at_dttm'
+    },
+    dbt_valid_to_current="CAST('9999-12-31 00:00:00' AS DATETIME2(6))"
+) }}
+SELECT customer_id, first_nm, last_nm, batch_id, ingested_dttm
+FROM {{ ref('b_oys_customer') }}
+{% endsnapshot %}
+```
+
+**Run:** create the first observed history version.
+
+> **[CORE]**
+```powershell
+dbt snapshot --profiles-dir . --select b_oys_customer_history --vars $DbtVars
+if ($LASTEXITCODE -ne 0) { throw "Stop: Customer snapshot failed" }
+dbt show --profiles-dir . --inline "select top (10) customer_id, first_nm, last_nm, m_scd_id, m_valid_from_dttm, m_valid_to_dttm from {{ ref('b_oys_customer_history') }} order by customer_id, m_valid_from_dttm" --vars $DbtVars
+```
+
+**Check:** each source customer has one current row ending at the 9999
+sentinel. Snapshot times are Warehouse observation times; they do not
+reconstruct changes that happened before the first snapshot run.
+
+#### D4.5. Prove an unchanged rerun before simulating a change
+
+**Change:** add `tests/tutorial_customer_current_version.sql` in the training
+project. A dbt singular test returns **violations**, not a success row.
+
+> **[CORE]**
+```sql
+SELECT c.customer_id
+FROM {{ ref('b_oys_customer') }} AS c
+LEFT JOIN {{ ref('b_oys_customer_history') }} AS h
+    ON h.customer_id = c.customer_id
+    AND h.m_valid_to_dttm = CAST('9999-12-31 00:00:00' AS DATETIME2(6))
+GROUP BY c.customer_id
+HAVING COUNT(h.m_scd_id) <> 1
+```
+
+**Run:** record the total history version count, rebuild the unchanged model,
+then rerun its snapshot and test:
+
+> **[CORE]**
+```powershell
+dbt show --profiles-dir . --inline "select count_big(*) as version_count from {{ ref('b_oys_customer_history') }}" --vars $DbtVars
+dbt run --profiles-dir . --select b_oys_customer --vars $DbtVars
+if ($LASTEXITCODE -ne 0) { throw "Stop: repeat Customer model run failed" }
+dbt snapshot --profiles-dir . --select b_oys_customer_history --vars $DbtVars
+if ($LASTEXITCODE -ne 0) { throw "Stop: repeat Customer snapshot failed" }
+dbt test --profiles-dir . --select tutorial_customer_current_version --vars $DbtVars
+if ($LASTEXITCODE -ne 0) { throw "Stop: current-version test failed" }
+dbt show --profiles-dir . --inline "select count_big(*) as version_count from {{ ref('b_oys_customer_history') }}" --vars $DbtVars
+```
+
+**Check:** the version count is unchanged even though ingestion metadata can
+change. Only `first_nm`/`last_nm` participate in this snapshot's change check.
+
+Before introducing a changed delivery, initialize the remaining checked-in
+snapshots against the **same accepted baseline**:
+
+> **[CORE]**
+```powershell
+dbt snapshot --profiles-dir . --vars $DbtVars
+if ($LASTEXITCODE -ne 0) { throw "Stop: baseline history graph initialization failed" }
+```
+
+This includes the address/account/card/transaction histories and the dependent
+`ldh_oys_customer`/`ldh_oys_debitcard` business snapshots. Creating those only
+after the changed delivery would lose their baseline observation.
+
+#### D4.6. Introduce a real input change, then expand history
+
+**Change:** record the current customer-1 surname and distinct transaction
+count. In a separate Fabric driver notebook attached to the development
+Lakehouse, invoke the unchanged supplied generator with its existing inputs.
+Use the **same customer count** as the baseline; the defaults below assume 83.
+
+> **[CORE]**
+```python
+notebookutils.notebook.run(
+    "nb_generate_deterministic_sample_data",
+    600,
+    {"num_customers": 83, "p_simulate_changes": 1},
+)
+```
+
+**Run:** inspect the new delivery, obtain its matching complete address
+extract, and rerun the accepted D2 loader for all five entities with the new
+upper bound. Repeat D3.4's SQL metadata refresh and visibility checks.
+Do not invoke dbt while only some entities have been loaded.
+Then run:
+
+> **[CORE]**
+```powershell
+dbt build --profiles-dir . --select path:models/010_bronze --indirect-selection cautious --vars $DbtVars
+if ($LASTEXITCODE -ne 0) { throw "Stop: changed Bronze input failed acceptance" }
+dbt snapshot --profiles-dir . --vars $DbtVars
+if ($LASTEXITCODE -ne 0) { throw "Stop: Bronze/business-history snapshots failed" }
+dbt test --profiles-dir . --select tutorial_customer_current_version --vars $DbtVars
+if ($LASTEXITCODE -ne 0) { throw "Stop: changed Customer current-version check failed" }
+dbt show --profiles-dir . --inline "select top (10) customer_id, last_nm, m_valid_from_dttm, m_valid_to_dttm from {{ ref('b_oys_customer_history') }} where customer_id = 1 order by m_valid_from_dttm" --vars $DbtVars
+dbt show --profiles-dir . --inline "select count_big(distinct transaction_id) as transaction_count from {{ ref('b_oys_transaction') }}" --vars $DbtVars
+```
+
+**Check:** in a fresh baseline-then-change experiment, customer 1 has one closed
+and one current version, and seven new transaction IDs are present. The closed
+customer version ends where the new version begins. Repeating the same changed
+delivery must add no further history version or transaction ID.
+
+The unrestricted snapshot command also updates the other checked-in histories,
+then `ldh_oys_customer`/`ldh_oys_debitcard` in dependency order. The customer
+business snapshot incorporates formatted permanent/mailing/billing addresses
+when `$DbtVars` enables the supplied address source. This step is necessary
+before Silver; a customer-only Bronze snapshot is not the whole Silver input.
+Do not return the generator to baseline and describe the resulting surname
+reversion as "no change"; it is another observed change.
+
+### Code Day 5. Build Silver from inspectable joins
+
+#### D5.1. Inspect history before deriving a surrogate key
+
+**Change:** no dimension write yet. In PowerShell, inspect the business
+snapshot produced at the end of Day 4:
+
+> **[CORE]**
+```powershell
+$customerHistory = @'
+select top (10) customer_id, first_nm, last_nm,
+       permanent_address, mailing_address, billing_address,
+       m_valid_from_dttm, m_valid_to_dttm
+from {{ ref('ldh_oys_customer') }}
+order by customer_id, m_valid_from_dttm
+'@
+dbt show --profiles-dir . --inline $customerHistory --limit 10 --vars $DbtVars
+if ($LASTEXITCODE -ne 0) { throw "Stop: customer business history is not available" }
+```
+
+**Check:** the input grain is customer/version, not one row per customer.
+A changed address can create a version without a changed name.
+
+#### D5.2. Add validity intervals, then hash the version identity
+
+**Change:** replace the inspection query with the following diagnostic query.
+This isolates the two transformations used by
+[s_dim_customer.sql](../models/020_silver/s_dim_customer.sql); it is not a
+replacement for that model's duplicate-version and as-of-address logic.
+
+> **[CORE]**
+```powershell
+$customerProjection = @'
+with versions as (
+    select customer_id, first_nm, last_nm,
+           cast(m_valid_from_dttm as datetime2(6)) as observed_from,
+           cast(m_valid_to_dttm as datetime2(6)) as valid_to_dttm,
+           row_number() over (
+               partition by customer_id order by m_valid_from_dttm
+           ) as version_number
+    from {{ ref('ldh_oys_customer') }}
+),
+intervals as (
+    select *,
+           case when version_number = 1
+                then cast('1900-01-01' as datetime2(6))
+                else observed_from end as valid_from_dttm
+    from versions
+)
+select top (10) convert(varchar(64), hashbytes('SHA2_256',
+           concat(cast(customer_id as varchar(50)), '|',
+                  convert(varchar(50), valid_from_dttm, 121))), 2) as s_dim_customer_sk,
+       customer_id, first_nm, last_nm, valid_from_dttm, valid_to_dttm
+from intervals
+order by customer_id, valid_from_dttm
+'@
+dbt show --profiles-dir . --inline $customerProjection --limit 10 --vars $DbtVars
+if ($LASTEXITCODE -ne 0) { throw "Stop: customer interval/key projection failed" }
+```
+
+**Run:** first inspect only `versions` by ending the query with
+`select * from versions`; next inspect `intervals`; finally run the complete
+query above. Each run adds one responsibility, not a new dimension table.
+
+**Check:** the same customer can have different version keys. The first
+version starts in 1900 **by demo policy**, not because source history proves
+it. Do not backdate later versions. The actual model also resolves duplicate
+snapshot starts and, with addresses enabled, looks up address history as of
+each customer version rather than attaching today's address to every version.
+
+#### D5.3. Materialize dimensions before joining facts
+
+**Change:** retain the current [Silver models](../models/020_silver), including
+their additional history/address handling. In a fresh training project, add
+them one at a time in this order; inspect each file's CTEs with the same
+inline-query method as D5.2 before materializing it.
+
+**Run:** build customer history first, then the remaining dimensions. The
+second selection intentionally includes both account and card: their keys are
+compatible, but card does not `ref` the account dimension, so selecting card
+alone does not also build/test the account table.
+
+> **[CORE]**
+```powershell
+dbt build --profiles-dir . --select +s_dim_customer --indirect-selection cautious --vars $DbtVars
+if ($LASTEXITCODE -ne 0) { throw "Stop: customer dimension acceptance failed" }
+dbt build --profiles-dir . --select +s_dim_card +s_dim_account +s_dim_date --indirect-selection cautious --vars $DbtVars
+if ($LASTEXITCODE -ne 0) { throw "Stop: card/account/date dimension acceptance failed" }
+```
+
+**Check:** customer/card are versioned; account is current-state. Account
+keys hash the account ID alone; customer/card keys identify versions. The date
+dimension covers 2015-01-01 through 2035-12-31, not an unbounded calendar.
+
+#### D5.4. Add fact joins one at a time and measure lost rows
+
+**Change:** do not materialize the full star before checking its joins.
+Start from the current typed Bronze transactions:
+
+> **[CORE]**
+```powershell
+dbt show --profiles-dir . --inline "select transaction_id, account_id, transaction_amt, transaction_dttm from {{ ref('b_oys_transaction') }}" --vars $DbtVars
+```
+
+Next add the account lookup using a **left join for diagnosis**, and count
+unmatched source rows:
+
+> **[CORE]**
+```powershell
+$accountCoverage = @'
+select count_big(*) as source_rows,
+       sum(case when a.s_dim_account_sk is null then 1 else 0 end) as missing_account
+from {{ ref('b_oys_transaction') }} as t
+left join {{ ref('s_dim_account') }} as a on a.account_id = t.account_id
+'@
+dbt show --profiles-dir . --inline $accountCoverage --vars $DbtVars
+if ($LASTEXITCODE -ne 0) { throw "Stop: account coverage query failed" }
+```
+
+**Check:** `missing_account` must be zero before using the production inner
+join. Do not hide lost transactions by simply inspecting the surviving rows.
+
+Now replace that diagnostic query with the temporal customer lookup:
+
+> **[CORE]**
+```powershell
+$customerCoverage = @'
+select t.transaction_id, count(c.s_dim_customer_sk) as matching_versions
+from {{ ref('b_oys_transaction') }} as t
+left join {{ ref('s_dim_account') }} as a on a.account_id = t.account_id
+left join {{ ref('s_dim_customer') }} as c
+    on c.customer_id = a.customer_id
+   and t.transaction_dttm >= c.valid_from_dttm
+   and t.transaction_dttm < c.valid_to_dttm
+group by t.transaction_id
+having count(c.s_dim_customer_sk) <> 1
+'@
+dbt show --profiles-dir . --inline $customerCoverage --vars $DbtVars
+if ($LASTEXITCODE -ne 0) { throw "Stop: temporal Customer coverage query failed" }
+```
+
+**Check:** no rows: every transaction matches exactly one customer version.
+The interval is half-open (`>= from`, `< to`), so a boundary timestamp cannot
+match both adjacent versions. An empty violation result is success here.
+
+#### D5.5. Add the optional card, fact key and date key
+
+**Change:** inspect the final projection/join stage in
+[s_fct_transaction.sql](../models/020_silver/s_fct_transaction.sql).
+After its existing `latest_transactions` CTE deduplicates transaction IDs,
+the core projection is:
+
+> **[REFERENCE ONLY]**
+```sql
+SELECT
+    CONVERT(VARCHAR(64), HASHBYTES('SHA2_256',
+        CAST(st.transaction_id AS VARCHAR(50))), 2) AS s_fct_transaction_sk,
+    COALESCE(dc.s_dim_card_sk, 'UNASSIGNED') AS s_dim_card_sk,
+    a.s_dim_account_sk,
+    cu.s_dim_customer_sk,
+    CONVERT(INT, CONVERT(CHAR(8), st.transaction_dttm, 112)) AS s_dim_date_sk,
+    st.transaction_id, st.account_id, st.transaction_amt, st.transaction_dttm
+FROM source_transactions AS st
+INNER JOIN accounts AS a ON a.account_id = st.account_id
+INNER JOIN customer_history AS cu
+    ON cu.customer_id = a.customer_id
+   AND st.transaction_dttm >= cu.valid_from_dttm
+   AND st.transaction_dttm < cu.valid_to_dttm
+LEFT JOIN card_history AS dc
+    ON dc.account_id = st.account_id
+   AND st.transaction_dttm >= dc.valid_from_dttm
+   AND st.transaction_dttm < dc.valid_to_dttm
+```
+
+The named CTEs are defined in the linked model; this fragment is not standalone
+SQL. Keep its existing deterministic deduplication rather than replacing the
+model with the fragment.
+
+**Run:** materialize the fact only after the diagnostic joins pass:
+
+> **[CORE]**
+```powershell
+dbt build --profiles-dir . --select +s_fct_transaction --indirect-selection cautious --vars $DbtVars
+if ($LASTEXITCODE -ne 0) { throw "Stop: Silver fact acceptance failed" }
+dbt test --profiles-dir . --select account_count_matches_bronze transaction_count_matches_bronze --vars $DbtVars
+if ($LASTEXITCODE -ne 0) { throw "Stop: Bronze-to-Silver reconciliation failed" }
+```
+
+**Check:** fact keys are unique and relationships pass; row counts reconcile
+to distinct Bronze keys. A missing card is `UNASSIGNED`, not an invented
+historical card. Overlapping card versions can still multiply a transaction;
+the fact uniqueness/count checks must catch that.
+
+### Code Day 6. Develop Gold, then automate the accepted steps
+
+#### D6.1. Add a simple consumer projection before rolling calculations
+
+**Change:** add/compare
+[ga_dim_account.sql](../models/030_gold/ga_dim_account.sql).
+It is a projection of accepted Silver, not another source ingestion:
+
+> **[CORE]**
+```sql
+SELECT
+    s_dim_account_sk AS ga_dim_account_sk,
+    s_dim_customer_sk,
+    account_id,
+    customer_id,
+    current_balance_amt,
+    card_id,
+    card_tier_nm
+FROM {{ ref('s_dim_account') }}
+```
+
+**Run:** build the consumer dimension with its dependencies.
+
+> **[CORE]**
+```powershell
+dbt build --profiles-dir . --select +ga_dim_account --indirect-selection cautious --vars $DbtVars
+if ($LASTEXITCODE -ne 0) { throw "Stop: Gold account projection failed" }
+```
+
+**Check:** the account key and row count are preserved. Apply the same
+projection inspection to `ga_dim_customer` and `g_dim_date`; do not introduce
+new surrogate keys just because a table belongs to Gold.
+
+#### D6.2. Calculate daily spend before calculating rolling spend
+
+**Change:** start with a read-only query over the accepted Silver fact.
+
+> **[CORE]**
+```powershell
+$dailySpend = @'
+select s_dim_account_sk,
+       cast(transaction_dttm as date) as transaction_dt,
+       sum(transaction_amt) as daily_spend_amt
+from {{ ref('s_fct_transaction') }}
+group by s_dim_account_sk, cast(transaction_dttm as date)
+'@
+dbt show --profiles-dir . --inline $dailySpend --vars $DbtVars
+if ($LASTEXITCODE -ne 0) { throw "Stop: daily-spend aggregation failed" }
+```
+
+**Check:** one row per account with transactions on that day. A missing day is
+not yet a zero-spend day; calculating a 30-row window directly here would mean
+30 **transaction days**, not 30 calendar days.
+
+#### D6.3. Add the calendar spine, then a 30-calendar-day window and tiers
+
+**Change:** replace the daily-only query with the following development probe.
+It isolates the arithmetic before adding customer/card lookups and flags in
+the actual Gold model.
+
+> **[CORE]**
+```powershell
+$rollingSpend = @'
+with daily as (
+    select s_dim_account_sk,
+           cast(transaction_dttm as date) as transaction_dt,
+           sum(transaction_amt) as daily_spend_amt
+    from {{ ref('s_fct_transaction') }}
+    group by s_dim_account_sk, cast(transaction_dttm as date)
+),
+spine as (
+    select a.s_dim_account_sk, a.account_id, d.full_dt
+    from {{ ref('s_dim_account') }} as a
+    cross join {{ ref('s_dim_date') }} as d
+    where d.full_dt between dateadd(day, -29, cast('2025-01-01' as date))
+                        and cast(getdate() as date)
+),
+calendar_days as (
+    select s.*, coalesce(d.daily_spend_amt, 0) as daily_spend_amt
+    from spine as s
+    left join daily as d
+        on d.s_dim_account_sk = s.s_dim_account_sk
+       and d.transaction_dt = s.full_dt
+),
+rolling as (
+    select *,
+           sum(daily_spend_amt) over (
+               partition by account_id order by full_dt
+               rows between 29 preceding and current row
+           ) as rolling_30_day_spend_amt
+    from calendar_days
+)
+select top (10) account_id, full_dt, daily_spend_amt, rolling_30_day_spend_amt,
+       case when rolling_30_day_spend_amt >= 5000.00 then 'Platinum'
+            when rolling_30_day_spend_amt >= 2000.00 then 'Gold'
+            else 'Standard' end as calculated_spending_tier_nm
+from rolling
+where full_dt >= cast('2025-01-01' as date)
+order by account_id, full_dt desc
+'@
+dbt show --profiles-dir . --inline $rollingSpend --limit 10 --vars $DbtVars
+if ($LASTEXITCODE -ne 0) { throw "Stop: calendar/rolling-spend projection failed" }
+```
+
+**Run:** inspect `spine` first (`select * from spine` as the final select),
+then `calendar_days`, then `rolling`, and finally the full tier query.
+
+**Check:** zero-transaction dates exist. Keep the 29 warm-up days until
+**after** the window calculation. Check the exact boundaries: 1,999.99 is
+Standard, 2,000 is Gold, 4,999.99 is Gold, 5,000 is Platinum. These are demo
+thresholds, not an externally verified business policy.
+
+Make those boundary checks executable by adding
+`tests/tutorial_gold_tier_boundaries.sql` in the training project:
+
+> **[CORE]**
+```sql
+WITH boundary_cases AS (
+    SELECT CAST(0.00 AS DECIMAL(18, 4)) AS spend_amt, 'Standard' AS expected_tier
+    UNION ALL SELECT 1999.99, 'Standard'
+    UNION ALL SELECT 2000.00, 'Gold'
+    UNION ALL SELECT 4999.99, 'Gold'
+    UNION ALL SELECT 5000.00, 'Platinum'
+),
+classified AS (
+    SELECT spend_amt, expected_tier,
+        CASE
+            WHEN spend_amt >= 5000.00 THEN 'Platinum'
+            WHEN spend_amt >= 2000.00 THEN 'Gold'
+            ELSE 'Standard'
+        END AS actual_tier
+    FROM boundary_cases
+)
+SELECT *
+FROM classified
+WHERE actual_tier <> expected_tier
+```
+
+> **[CORE]**
+```powershell
+dbt test --profiles-dir . --select tutorial_gold_tier_boundaries --vars $DbtVars
+if ($LASTEXITCODE -ne 0) { throw "Stop: spending-tier boundary checks failed" }
+```
+
+This tests the threshold arithmetic in isolation. The next step's independent
+reconciliation also checks the tiers actually materialized by the Gold model.
+
+#### D6.4. Materialize the complete Gold model and reconcile independently
+
+**Change:** retain/add the complete
+[g_fct_periodic_spend_snapshot.sql](../models/030_gold/g_fct_periodic_spend_snapshot.sql),
+using the arithmetic just inspected. It additionally projects account/day
+keys, customer/card lookups, actual tier and the upgrade/downgrade/alignment
+flags. The simplified probe above must not overwrite those capabilities.
+
+**Run:** build the complete Gold graph, then the independent reconciliation:
+
+> **[CORE]**
+```powershell
+dbt build --profiles-dir . --select +path:models/030_gold --indirect-selection cautious --vars $DbtVars
+if ($LASTEXITCODE -ne 0) { throw "Stop: Gold graph acceptance failed" }
+dbt test --profiles-dir . --select spend_snapshot_matches_ledger account_count_matches_bronze transaction_count_matches_bronze --vars $DbtVars
+if ($LASTEXITCODE -ne 0) { throw "Stop: end-to-end amount/count reconciliation failed" }
+```
+
+**Check:** inspect one account/day without using the rolling implementation
+to calculate the expected amount:
+
+> **[CORE]**
+```powershell
+$goldCheck = @'
+select top (10) g.account_id, g.snapshot_dt,
+       g.rolling_30_day_spend_amt,
+       coalesce(sum(t.transaction_amt), 0) as independently_summed_amt
+from {{ ref('g_fct_periodic_spend_snapshot') }} as g
+left join {{ ref('s_fct_transaction') }} as t
+    on t.s_dim_account_sk = g.s_dim_account_sk
+   and t.transaction_dttm >= dateadd(day, -29, cast(g.snapshot_dt as datetime2(6)))
+   and t.transaction_dttm < dateadd(day, 1, cast(g.snapshot_dt as datetime2(6)))
+group by g.account_id, g.snapshot_dt, g.rolling_30_day_spend_amt
+order by g.snapshot_dt desc, g.account_id
+'@
+dbt show --profiles-dir . --inline $goldCheck --limit 10 --vars $DbtVars
+if ($LASTEXITCODE -ne 0) { throw "Stop: independent Gold inspection failed" }
+```
+
+Both amounts must agree, and the independent singular test must return no
+violations. This test reconciles Gold to Silver; the separate count tests are
+still needed to detect source rows excluded by Silver joins.
+
+#### D6.5. Automate one accepted notebook call, then all configured entities
+
+**Change:** create the training Landing child in the Fabric designer. Start
+with **one Notebook activity** pointing to the accepted extended CSV loader,
+not the early training reader. Set its base parameters explicitly:
+
+| Notebook parameter | First manual activity value |
+|---|---|
+| `p_in_table_name` | `Customer` |
+| `p_root_path` | `Files/oyster/landing_raw` |
+| `p_load_date` | accepted delivery date, `yyyyMMdd` |
+| `p_batch_upper_bound` | accepted delivery upper timestamp, `yyyyMMddHHmmss` |
+| `p_debug` | `1` |
+
+**Run:** the activity, then the D2.7 persisted-output check.
+
+**Check:** the activity really overrides the parameter cell. A literal default
+Customer value being used successfully does not prove Account overrides work:
+repeat the activity once with `p_in_table_name=Account`.
+
+Only then replace the one-activity child with the existing
+[config-driven Landing child](../../fabric-artifacts/030_Pipelines/040_Jobs/020_Landing_delta/pl_jb_landing_delta.DataPipeline/pipeline-content.json)
+in the development workspace. Add the address row to
+[load_config.csv](../../fabric-artifacts/config/oyster_path_core/load_config.csv).
+The complete five-entity CSV configuration for this route is:
+
+> **[CORE]**
+```csv
+source_object_name,is_active,is_active_delta,is_active_delta_incremental,type
+Customer,1,1,0,csv
+CustomerAdress,1,1,0,csv
+Account,1,1,0,csv
+DebitCard,1,1,0,csv
+Transaction_Ledger,1,1,1,csv
+```
+
+Upload that file separately to Lakehouse
+`Files/config/oyster_path_core/load_config.csv`; Git sync does not upload
+Lakehouse Files. Do not configure CSV and JSON as two competing active ledger
+writers. The incremental configuration flag does not turn the current CSV
+notebook into an append-only loader.
+
+Wire/review these activities in this order, with **Succeeded** dependencies:
+
+1. `Set Variable v_load_date`: resolve one load date.
+2. `lkp_GetLoadConfig`: read the CSV with **First row only = false**.
+3. `nb_resolve_landing_batch`: receive the config/date/root and optional folder.
+4. `Filter - active tables`: retain active Delta rows.
+5. `forEach_FileLoader`: process the filtered items; only after sequential
+   testing succeeds, use the checked-in parallel batch count of two.
+6. Inside the loop, `Switch_File_Type`: CSV invokes the extended CSV loader;
+   JSON is the existing ledger-only alternative; unknown types fail.
+
+The exact expression fields are:
+
+| Activity/property | Expression |
+|---|---|
+| `v_load_date` | `@if(empty(pipeline().parameters.p_load_date), formatDateTime(convertFromUtc(utcNow(), 'Central Europe Standard Time'), 'yyyyMMdd'), pipeline().parameters.p_load_date)` |
+| Resolver `p_load_config_json` | `@string(activity('lkp_GetLoadConfig').output.value)` |
+| Resolver `p_batch_folder` | `@pipeline().parameters.p_batch_folder` |
+| Resolver and loader `p_load_date` | `@variables('v_load_date')` |
+| Filter items | `@activity('lkp_GetLoadConfig').output.value` |
+| Filter condition | `@and(equals(item().is_active, '1'), equals(item().is_active_delta, '1'))` |
+| ForEach items | `@activity('Filter - active tables').output.Value` |
+| Switch expression | `@toLower(trim(string(item().type)))` |
+| CSV loader `p_in_table_name` | `@item().source_object_name` |
+| CSV loader `p_batch_upper_bound` | `@activity('nb_resolve_landing_batch').output.result.exitValue` |
+
+Use the designer to select the notebooks/connections in the training
+workspace; do not copy workspace-specific object IDs from a JSON example.
+
+**Coupled change before dbt automation:** the runner currently derives SQL
+refresh names directly from `source_object_name`. In the development
+[dbt runner](../../fabric-artifacts/notebooks/nb_run_dbt.Notebook/notebook-content.py),
+inside `refresh_landing_metadata`, replace its `tables = sorted({...})`
+assignment with the following. Otherwise it refreshes the misspelled
+`ld_oys_customeradress` instead of the canonical table written in D2.5.
+
+> **[CORE]**
+```python
+target_aliases = {"CustomerAdress": "ld_oys_customeraddress"}
+tables = sorted({
+    target_aliases.get(
+        row["source_object_name"],
+        "ld_oys_" + row["source_object_name"].lower(),
+    )
+    for row in rows
+    if row["is_active"] == "1" and row["is_active_delta"] == "1"
+})
+```
+
+**Run:** the whole Landing child, then D2.8's cross-table check and D3.4's SQL
+visibility check.
+
+**Check:** five targets, one resolved upper bound, no unknown type or duplicate
+active entity. The bound is not a completeness marker or a multi-table
+transaction. On partial failure, do not advance to snapshots; repair/replay
+the accepted Landing input first.
+
+#### D6.6. Package the accepted dbt project before running it remotely
+
+**Change:** after review, commit the intended training dbt files using the
+normal repository process. This step is performed by the learner, not
+automatically by this tutorial. Review the diff first and do not stage
+credentials, generated `target` output, or unrelated work.
+The [packager](../../fabric-artifacts/scripts/package_dbt.py) reads a Git
+**commit**, not uncommitted local files.
+
+**Run:** from the local `dbt_oyster_path` directory, create a new archive:
+
+> **[CORE]**
+```powershell
+$archive = Join-Path $env:TEMP ("oyster-path-core-dbt-" + [guid]::NewGuid().ToString("N") + ".zip")
+python ..\fabric-artifacts\scripts\package_dbt.py $archive --revision HEAD
+if ($LASTEXITCODE -ne 0) { throw "Stop: dbt packaging failed" }
+$archiveHash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+Write-Output "Archive: $archive"
+Write-Output "Expected runner SHA-256: $archiveHash"
+```
+
+Upload the archive through the approved development deployment process as
+`Files/dbt/oyster-path-core-dbt.zip` in the runner's default Lakehouse.
+That exact Lakehouse name/path is independent of the unique local filename.
+Use the intended project's manifest/commit and record its SHA-256; a successful
+local model build does not prove the same version was uploaded.
+
+**Check:** the ZIP root contains `dbt_project.yml` and `profiles.yml`, not an
+extra outer project directory. Repackage after a committed model change.
+Changing `repo_url` or `branch` on the current runner does **not** deploy it:
+the runner extracts the Lakehouse ZIP instead of cloning Git.
+
+#### D6.7. Parameterize the remote Warehouse, then run one dbt model
+
+**Change:** the existing runner exposes `dbt_server`, but not a Warehouse-name
+parameter. To keep this training run in the same dedicated Warehouse used
+locally, add the following to its **existing parameter cell**, not below it:
+
+> **[CORE]**
+```python
+dbt_database = globals().get("dbt_database", "")
+```
+
+Add a guard next to its existing `if not dbt_server` guard:
+
+> **[CORE]**
+```python
+if not dbt_database:
+    raise ValueError("Set dbt_database to the development Warehouse name.")
+```
+
+After the existing `dbt_environment['DBT_SERVER'] = dbt_server` assignment,
+add this environment override. It controls both the profile database and
+`target_snapshot_db` through the existing `env_var` configuration.
+
+> **[CORE]**
+```python
+dbt_environment["DBT_DATABASE"] = dbt_database
+```
+
+In the development [DW child](../../fabric-artifacts/030_Pipelines/040_Jobs/pl_jb_create_dw.DataPipeline/pipeline-content.json),
+set the `run_dbt` Notebook activity's base parameters. The JSON below is the
+**parameter-object fragment**, not an entire pipeline definition. Replace the
+two angle-bracket values before running. Keep the existing child pipeline
+parameters `p_dbt_archive_sha256` (string) and `p_require_metadata_refresh`
+(int, default 1); supply D6.6's SHA-256 as the former's run input.
+
+> **[CORE]**
+```json
+{
+  "dbt_server": {
+    "value": "<development Warehouse SQL endpoint hostname>",
+    "type": "string"
+  },
+  "dbt_database": {
+    "value": "<same development Warehouse name as Day 3>",
+    "type": "string"
+  },
+  "dbt_command": {
+    "value": "build",
+    "type": "string"
+  },
+  "dbt_args": {
+    "value": "--select b_oys_customer --indirect-selection cautious --vars '{include_address: true}'",
+    "type": "string"
+  },
+  "p_dbt_archive_sha256": {
+    "value": {
+      "value": "@pipeline().parameters.p_dbt_archive_sha256",
+      "type": "Expression"
+    },
+    "type": "string"
+  },
+  "p_require_metadata_refresh": {
+    "value": {
+      "value": "@pipeline().parameters.p_require_metadata_refresh",
+      "type": "Expression"
+    },
+    "type": "int"
+  }
+}
+```
+
+**Run:** the DW child with only the customer selection first. Verify the
+notebook's default Lakehouse, execution identity, SQL permissions, the
+five-table metadata refresh result, ZIP hash and dbt connection/build output.
+The executing pipeline identity is not necessarily the person clicking Run.
+
+**Check:** the remote customer model is in the intended training Warehouse.
+A metadata refresh `NotRun` must stop the run; do not set the gate to zero to
+get a green demonstration.
+
+Only after that succeeds, replace `dbt_args` with
+`--vars '{include_address: true}'` and rerun the child. `dbt_command=build`
+now executes the full graph and tests. The address flag must be present
+remotely as well as in local `$DbtVars`; a PowerShell variable is not inherited
+by the Fabric notebook process.
+
+#### D6.8. Connect two accepted children before expanding the master
+
+**Change:** create a minimal training master with two **Invoke pipeline**
+activities: `Load Delta` and `DW create and load`. Set **Wait on completion**
+for both and connect Landing **Succeeded** to DW. Expose the Landing
+`p_load_date`/`p_batch_folder` and DW archive-hash/metadata-gate parameters.
+This first master consumes the complete delivery already accepted on Day 2/4.
+
+**Run:** this two-child master, then repeat the same run without changing raw
+files or the ZIP. Inspect Gold and run the D6.4 reconciliation query/tests.
+
+**Check:** stable business row counts/amounts and no extra unchanged snapshot
+versions. Observation/load timestamps can change. A successful child launch
+without waiting is not an end-to-end acceptance.
+
+Next compare the checked-in
+[master](../../fabric-artifacts/030_Pipelines/020_Flows/e316df99-b1e8-b45a-430b-9968433f6858.DataPipeline/pipeline-content.json).
+It adds `Generate Data` before Landing and semantic-model refresh after DW.
+Add generation only after there is a reliable supply of the matching complete
+CustomerAddress file **before Landing starts**; the supplied generator alone
+cannot satisfy that dependency. A retained address from an old batch does not
+prove the new five-entity delivery is complete.
+
+Semantic-model refresh is a separate extension: add it only after that model
+is deployed, its Warehouse binding is verified, and its refresh works
+independently. The minimum Day 6 gate is verified Gold, not a refresh activity
+pointing at an unverified report/model.
+
+**Six-day completion:** one known raw delivery, five accepted Landing tables,
+SQL-visible sources, tested Bronze/history, reconciled Silver/Gold, and a
+repeatable success-gated master using the intended committed dbt archive.
+Record actual run IDs/results in the training evidence; the presence of these
+code examples is not evidence that a live Fabric run has succeeded.
 
 ## Current implementation guide
 
@@ -1064,9 +2491,11 @@ proof that Landing Delta tables exist.
 ### Iteration E11. Introduce the simplest Landing Delta load
 
 > **Current code:** the checked-in
-> [CSV loader](../../fabric-artifacts/040_Notebooks/030_Framework_notebooks/020_Landing_delta/nb_csv_load_source_to_ld.Notebook/notebook-content.py)
+> [CSV loader](../../fabric-artifacts/notebooks/nb_csv_load_source_to_ld.Notebook/notebook-content.py)
 > rebuilds one entity from all eligible batches and keeps the latest row per
 > key, rather than loading only one file. See [the current contract](#csv-implementation-contract).
+> Follow [D2.1-D2.8](#code-day-2-read-a-file-write-delta-then-parameterize)
+> for the complete incremental route, including parameters and CustomerAddress.
 
 **Goal:** read one verified Customer CSV and write one Landing table.
 
@@ -1076,85 +2505,80 @@ discovery, loops, metadata, and validation.
 **When and why used:** after raw delivery acceptance, use this learning probe
 to distinguish Files from Tables; later iterations replace its minimal reader.
 
-Open the existing
-[loader notebook](../../fabric-artifacts/040_Notebooks/030_Framework_notebooks/020_Landing_delta/nb_csv_load_source_to_ld.Notebook/notebook-content.py)
-and attach the same default Lakehouse.
+Open the separate training notebook from D2.1 and attach the same default
+Lakehouse. Do not edit the existing loader down to an incomplete example.
 
-For an optional manual exercise on the basic file-to-table mechanism, start
-with one explicit, successfully validated delivery and one entity:
+For an optional manual exercise, first read one known file. Replace the
+angle-bracket path with the verified Customer file from the completed delivery.
+Do not introduce discovery, parameters or a write in this first cell:
 
 > **[OPTIONAL EXTENSION]**
 ```python
-root_path = "Files/oyster/landing_raw"
-batch_folders = sorted(
-  entry.name.rstrip("/")
-  for entry in notebookutils.fs.ls(root_path)
-  if entry.isDir
-)
-if not batch_folders:
-  raise FileNotFoundError(f"No raw batch folders found under {root_path}")
-
-batch_path = f"{root_path}/{batch_folders[-1]}"
-customer_files = [
-  entry.name
-  for entry in notebookutils.fs.ls(batch_path)
-  if not entry.isDir
-  and entry.name.lower().startswith("customer_")
-  and entry.name.lower().endswith("_core.csv")
-]
-if len(customer_files) != 1:
-  raise ValueError(
-    f"Expected one Customer CSV in {batch_path}; found {len(customer_files)}"
-  )
-
-source_path = f"{batch_path}/{customer_files[0]}"
-target_table = "dbo.ld_oys_customer"
-
+source_path = "Files/oyster/landing_raw/<batch>/Customer_<batch>_core.csv"
 df = (
     spark.read.format("csv")
     .option("header", "true")
     .option("inferSchema", "false")
     .load(source_path)
 )
+display(df.limit(10))
+df.printSchema()
+source_count = df.count()
+if source_count == 0:
+    raise ValueError(f"No data rows in {source_path}")
+```
+
+Only after the rows/schema are correct, add a second cell to persist the
+DataFrame to a training-only Delta target:
+
+> **[OPTIONAL EXTENSION]**
+```python
+target_table = "tutorial_ld_oys_customer"
 df.write.format("delta").mode("overwrite").saveAsTable(target_table)
 ```
 
-This snippet assumes the generator variables are available in the teaching
-session. In the **separate loader notebook**, explicitly supply the verified
-delivery path instead; notebook Python variables are not shared across pipeline
-activities. The existing final loader discovers/selects its own batch.
+Then add a third cell to read back the persisted table:
+
+> **[OPTIONAL EXTENSION]**
+```python
+loaded = spark.table(target_table)
+if loaded.count() != source_count:
+    raise ValueError(f"Source/target count mismatch for {target_table}")
+display(loaded.limit(10))
+```
+
+These cells deliberately supply their own path; notebook Python variables are
+not shared across pipeline activities. Next introduce the source/root/target
+parameters exactly as shown in [D2.4](#d24-introduce-inputs-only-after-the-literal-readwrite-works).
 
 **Why:** first understand one read and one write. Do not replace the final
 validated loader with this stripped-down example.
 
-This example uses the newest folder under the generator's raw-data root. Check
-that the generator has completed and the expected Customer file is present
-before running it. It deliberately does not implement the production loader's
-date cutoff, validation, metadata, or replay behavior.
+This example uses one explicitly verified file, not an automatically selected
+newest folder. It deliberately does not implement the production loader's date
+cutoff, strict validation, metadata, or replay behavior.
 
-**Check:** inspect `dbo.ld_oys_customer` from the attached Lakehouse and confirm
+**Check:** inspect `tutorial_ld_oys_customer` from the attached Lakehouse and confirm
 its count matches the CSV. The input files remain under **Files**; the Delta
 table is a different object under **Tables**.
 
 **What this one-table probe demonstrates**
 
 This probe demonstrates the read, persist, and verify steps for one entity.
-It does not meet the Day 2 gate: the Customer, Account, DebitCard, and
-Transaction_Ledger tables must all be present as Delta tables. The current
-config-driven Landing pipeline loads that four-table set. For the learning
-sequence, split the one-table probe into three small actions:
+It does not meet the Day 2 gate: Customer, CustomerAddress, Account, DebitCard,
+and Transaction_Ledger must all be present as canonical Delta tables. The
+current pipeline handles only the four generated entities until extended.
+The three cells above intentionally separate:
 
 1. **Read:** load one known CSV into a Spark DataFrame and inspect its rows and
    schema.
-2. **Persist:** write that DataFrame to `dbo.ld_oys_customer` as Delta.
+2. **Persist:** write that DataFrame to `tutorial_ld_oys_customer` as Delta.
 3. **Verify:** read the table back and compare its row count and sample values
    with the source file.
 
-The combined read/write snippet above contains the complete one-table probe.
-It is not a replacement for running the checked-in Landing pipeline to load
-all four Day 2 entities. The following sections explain how its loader and
-pipeline capabilities were developed; learners using the checked-in
-implementation can use that pipeline directly rather than rebuilding it.
+These cells form the complete one-table probe. Continue through D2.4-D2.8 for
+the parameterized five-entity acceptance; use D6.5 for pipeline construction.
+The following background sections explain older loader/pipeline design choices.
 
 For the current checked-in loader, the notebook parameter is
 `p_in_table_name`; the destination is derived as
@@ -1166,8 +2590,9 @@ notebook without checking the current source.
 
 #### Iterative extensions after the minimum Delta table
 
-The following is the recommended teaching order for turning the minimal
-Customer example into a reusable loader. Each step adds one responsibility.
+The following are historical teaching fragments, not a second executable
+route. Use D2.1-D2.8 for the current teaching order and current `m_*` metadata.
+These older examples use different roots, naming and single-batch semantics.
 The small snippets below illustrate the progression; they are not a replacement
 for the checked-in notebook, whose current batch contract is `p_load_date`
 (inclusive date cutoff) and whose source selector is `p_in_table_name`.
@@ -2399,7 +3824,7 @@ terminal session. In a new terminal, activate the environment again.
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-python -m pip install "dbt-core==1.12.6" "dbt-fabric==1.12.0"
+python -m pip install "dbt-fabric==1.11.1" "dbt-core<1.12"
 python -m pip check
 dbt --version
 ```
@@ -2419,19 +3844,19 @@ use `..\.venv\Scripts\python.exe` and `..\.venv\Scripts\dbt.exe` from the
 `dbt_oyster_path` directory, or prefix those paths with `.` from the repository
 root. Use the virtual-environment Python for package installation as well.
 
-The versions used in this walkthrough are:
+The dependency constraints match the checked-in Fabric runner:
 
 > **[REFERENCE ONLY]**
 ```text
-dbt-core==1.12.6
-dbt-fabric==1.12.0
+dbt-fabric==1.11.1
+dbt-core<1.12
 ```
 
 **Best practice:** pin tested dependencies; do not add `packages.yml` or run
 `dbt deps` before a dbt package is actually needed. The built-in tests used here
 require no external package.
 
-**Check:** dbt reports the expected core and Fabric adapter versions.
+**Check:** dbt reports Fabric adapter 1.11.1 and a compatible core below 1.12.
 
 ### Iteration 2. Initialize the dbt project
 
@@ -6049,7 +7474,7 @@ that activity, whose deployment and execution must be verified separately.
 
 `nb_run_dbt` performs these steps:
 
-1. Install pinned versions, `dbt-core==1.12.6` and `dbt-fabric==1.12.0`,
+1. Install the runner's constraints, `dbt-fabric==1.11.1` and `dbt-core<1.12`,
    matching the local environment.
 2. Read the Azure DevOps token passed at run time. For the verified run this
    was a short-lived PAT with *Code: Read* scope.
@@ -6662,7 +8087,7 @@ so the pipeline also fails.
 | Pipeline | `pl_Create_DW_Core` completed successfully in about 5 minutes 17 seconds |
 | Source | `main` at commit `f1c56440640467c05e8ff0546693cde6d286536d` |
 | Identity and target | Developer identity recorded in the run artefact, target `dev` |
-| Versions | `dbt-core==1.12.6`, `dbt-fabric==1.12.0` |
+| Dependency constraints | `dbt-fabric==1.11.1`, `dbt-core<1.12` |
 | dbt result | 233/233 nodes completed successfully: 25 successful models/snapshots and 208 passing tests; dbt elapsed time was about 109 seconds |
 | Artefacts | `Files/dbt_runs/20261118132120_build/` contains the run metadata, results, and log |
 
@@ -6820,7 +8245,7 @@ steps:
     inputs:
       versionSpec: '3.11'
   - powershell: |
-      python -m pip install "dbt-core==1.12.6" "dbt-fabric==1.12.0"
+      python -m pip install "dbt-fabric==1.11.1" "dbt-core<1.12"
       if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       dbt parse --profiles-dir . --target dev
       exit $LASTEXITCODE
