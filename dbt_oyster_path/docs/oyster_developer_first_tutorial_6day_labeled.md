@@ -1,21 +1,25 @@
 # Developer-first step-by-step tutorial: build the Oyster data platform
 
-> **How to use this tutorial:** work from top to bottom. Every implementation
-> step states its goal, why it is needed, when it is used, the change to make,
-> and an acceptance check. Start with the smallest working result; only add
-> robustness and orchestration after the preceding result has been verified.
+> **How to use this tutorial:** use the six-day plan to navigate the detailed
+> lessons. The current implementation guide describes what is checked in now;
+> the lessons explain the concepts, decisions, and incremental exercises behind
+> it. Start with the smallest working result and verify each acceptance check
+> before moving on.
 >
 > **Scope:** use the existing raw-data generator; do not build or modify its
-> data-generation notebook. The hands-on development begins with reading one
-> CSV, writing one Delta table, and verifying it. From that point, additional
-> loader and pipeline capabilities are introduced iteratively.
+> data-generation notebook. Day 2 loads the four generated entities and
+> CustomerAddress into Landing Delta. CustomerAddress needs a supplied source
+> file and the loader/configuration extension described in the Day 2 plan.
+> The single-Customer E11 code sample is an optional learning probe, not the
+> Day 2 completion gate.
 
 
-> **Current implementation:** use the implementation guide immediately below.
-> The longer tutorial retained after it is a historical teaching appendix, not
-> a specification or executable deployment procedure for this repository.
-> Its proposed code, object names, links, commands, results, and decisions may
-> no longer exist or apply. The actual repository files are authoritative.
+> **Current implementation:** the guide immediately below is the reference for
+> what is checked in now. The detailed lessons that follow are the main
+> educational path, not a separate appendix. They include incremental examples
+> and earlier design alternatives; follow their inline **Current code** and
+> **REFERENCE ONLY** notes, and verify any implementation step against the
+> linked repository files before applying it.
 
 > **Landing implementation update:** The local pipeline definitions use
 > `Files/config/oyster_path_core/load_config.csv` and its `type` column to
@@ -35,19 +39,24 @@
 > `p_simulate_changes=1` creates one changed customer name and seven new ledger
 > transactions; it requires at least two customers and does not create address
 > changes. Test in an isolated environment before running against real tables.
-> The historical appendix below contains older examples; where they conflict
-> with the current guide, follow the current guide and the source files.
+> The detailed lessons below explain the development choices and exercises;
+> where a teaching example conflicts with the current guide, follow the guide
+> and the checked-in source files.
 
 
 ## Code-block labels
 
 Every fenced code block is marked with one of these labels:
 
-- **[CORE]** — code used for the day's minimum two-hour development target and next-day acceptance gate.
+- **[CORE]** — paste-ready code or commands for the day's minimum target and next-day acceptance gate. Run them in the stated working directory and environment; replace only values explicitly identified as user-specific.
 - **[OPTIONAL EXTENSION]** — additional implementation work after the core gate is met; it must not block the next day.
 - **[REFERENCE ONLY]** — an existing-implementation example, architecture illustration, or historical/proposed snippet. Check the current repository before reusing it; do not assume it is drop-in code.
 
-The labels describe how to use each snippet in this six-day training plan. They do not override the warnings in the current implementation guide or make historical examples current.
+The labels describe how to use each snippet in this six-day training plan.
+**[CORE]** is copy/paste-ready in the stated context. UI tasks still require
+the listed Fabric or Power BI actions. **[REFERENCE ONLY]** examples explain
+an implementation or an earlier/proposed design; do not paste them into the
+current project without adapting and validating them.
 
 ## Six-day delivery plan
 
@@ -58,11 +67,11 @@ verified. See the verification boundary in the current implementation guide.
 
 | Day | Core outcome (maximum 2 hours) | Minimum acceptance gate for the next day |
 |---|---|---|
-| **Day 1 — Raw data to the first Landing Delta table** | Use the existing generator; manually read one CSV and persist one Delta table in the Lakehouse. Do not develop the generator or build the full loader. | One source entity is readable as a DataFrame and exists as a queryable Delta table. |
-| **Day 2 — Make Landing reusable and orchestrate it** | Parameterize the loader for one entity, derive the target table name, add basic input checks, then run it from a minimal Landing pipeline. | The same notebook can load a selected entity through a pipeline parameter and produce its Delta table. |
+| **Day 1 — Fabric workspace and Lakehouse** | Create or confirm the dedicated development workspace, assign capacity and access, and create or confirm `lh_oyster_path`. | The workspace is accessible and capacity-backed; the Lakehouse exists in that workspace. |
+| **Day 2 — Load all required entities to Landing Delta** | Run the supplied generator and Landing pipeline for the four generated entities, and include CustomerAddress from a complete address source. | Customer, CustomerAddress, Account, DebitCard, and Transaction_Ledger are queryable Delta tables in the Day 1 Lakehouse. |
 | **Day 3 — Establish dbt and describe the sources** | Set up the local dbt project/profile, connect to the Fabric Warehouse, register the Landing sources, and run `dbt debug` plus `dbt parse`. | dbt can connect to the target Warehouse and parse the project with the source definitions. |
 | **Day 4 — Build and verify Bronze history** | Build the minimum current-state Bronze models and one customer snapshot; run the essential key/current-row tests. | A successful dbt build creates queryable Bronze output and a verified customer history example. |
-| **Day 5 — Build the Silver business model** | Create the minimum typed staging, customer dimension, and transaction fact needed to demonstrate the star-schema flow. | The core Silver dimension and fact build successfully and can be joined using their keys. |
+| **Day 5 — Build the Silver business model** | Trace the current Bronze-to-Silver transformations, then exercise the customer dimension and transaction fact. Treat separate typed staging as an optional design exercise; it is not in the current graph. | The selected Silver models build and the fact joins through the implemented keys. |
 | **Day 6 — Deliver and run the end-to-end demo** | Add the minimum Gold consumer output and a simple master pipeline that invokes the accepted Landing and dbt/Warehouse steps; run and verify it. | One repeatable end-to-end run reaches the Gold output. |
 
 ### How to use the remaining time each day
@@ -71,44 +80,52 @@ verified. See the verification boundary in the current implementation guide.
 - **Remaining time:** choose extensions from that day's list below. Extensions deepen quality, coverage, automation, or operational readiness; they are not prerequisites for the next day.
 - If a core task takes longer than expected, defer extensions rather than expanding the core scope.
 
-### Day 1 — Raw data to the first Landing Delta table
+### Day 1 — Fabric workspace and Lakehouse
 
 **Core path (0–2 hours)**
 
-1. Read the Oyster business story and agree on the source-to-Landing boundary (`Before Part 0`, especially the business story and layer boundaries).
-2. Run the existing `nb_generate_deterministic_sample_data` notebook. Treat it as a supplied utility; do not edit or recreate it.
-3. Follow `Iteration E11. Introduce the simplest Landing Delta load`: read one generated CSV, inspect the DataFrame, and write one Delta table.
-4. Verify the table in the Lakehouse. This is the Day 1 acceptance gate.
+1. Read the Oyster business story and agree on the source-to-Landing boundary (`Before Part 0`).
+2. Confirm the intended development workspace, capacity, and required access.
+3. If no approved workspace exists, create the dedicated development workspace and assign its capacity. Reuse an approved workspace when one already exists; do not create a duplicate.
+4. Create the `lh_oyster_path` Lakehouse in that workspace, or verify the existing Lakehouse is available there.
+5. Confirm the workspace is accessible and the Lakehouse appears in it. This is the Day 1 acceptance gate.
 
 **Additional tasks for the rest of the day**
 
-- Work through `Iteration E11a. Select one batch folder`.
-- Add the `p_in_table_name` parameter and derive the output table name (`C4`–`C5` in the developer-first progression).
-- Add folder and source-file existence checks (`C6`–`C7`), then separate the read and write/verification concerns (`C8`–`C9`).
-- Explore the CSV contract, string typing, and the load/history semantics in `Iterations 9 and E12`.
+- Connect the workspace to the team's Git branch if Git integration is part of the training setup.
+- Review `Iteration P3. Agree on the layer boundaries` in preparation for Day 2.
 
-**Do not pull into Day 1 core:** multi-entity configuration, full validation, metadata enrichment, JSON handling, or pipeline orchestration.
+**Do not pull into Day 1 core:** running the generator, loading data, creating pipelines, or setting up dbt. Those begin after the workspace and Lakehouse are ready.
 
-### Day 2 — Make Landing reusable and orchestrate it
+### Day 2 — Load all required entities to Landing Delta
 
 **Core path (0–2 hours)**
 
-1. Start from the accepted one-entity Delta load from Day 1.
-2. Parameterize the notebook so the pipeline can select the entity.
-3. Derive the target table name from the input entity name.
-4. Add only the basic checks needed to fail clearly when the expected folder/file is absent.
-5. Create the minimal Landing child pipeline with one Notebook activity and pass the parameter.
-6. Run it for one entity and confirm the Delta output. This is the Day 2 acceptance gate.
+1. Start from the workspace and `lh_oyster_path` Lakehouse accepted on Day 1.
+2. Ensure `load_config.csv` is present in `Files/config/oyster_path_core` in the Lakehouse. Fabric Git integration syncs the definition, not this Lakehouse file; upload the checked-in template if it is missing.
+3. Confirm that Customer, Account, DebitCard, and Transaction_Ledger are active Delta entries with type `csv` in the configuration.
+4. Run the supplied `nb_generate_deterministic_sample_data` notebook without modifying it; it creates those four entity files, not CustomerAddress.
+5. Provide a complete `CustomerAdress_<batch timestamp>_core.csv` source with `AddressID`, `CustomerID`, `AddressType`, `Country`, `PostalCode`, `City`, `Street`, and `HouseNumber`, in the same raw-batch folder as the generated files.
+6. Extend the CSV loader's accepted entities and add an active `CustomerAdress` CSV row to `load_config.csv`. Align its physical target with dbt: the optional dbt source defaults to `ld_oys_customeraddress`, while deriving a table name from the misspelled file prefix `CustomerAdress` yields `ld_oys_customeradress`.
+7. Run the existing `pl_jb_landing_delta` pipeline with its default current-date cutoff after the address loader/configuration changes are in place.
+8. Verify all five output tables in Lakehouse Tables: `ld_oys_customer`, `ld_oys_customeraddress`, `ld_oys_account`, `ld_oys_debitcard`, and `ld_oys_transaction_ledger`. Each must be queryable and contain data. This is the Day 2 acceptance gate.
+
+**Current implementation gap:** the checked-in generator, load configuration,
+and CSV loader support only the four generated entities. Running the pipeline
+unchanged will not create CustomerAddress. Day 2 is not complete until an
+address source is supplied and the loader, configuration, and physical table
+name are aligned as described above. The expected address columns are also
+listed in the dbt source contract.
 
 **Additional tasks for the rest of the day**
 
-- Centralize entity settings in the load configuration (`Iteration 13`).
-- Add pipeline parameters and date/batch selection (`Iteration 14`, `Iteration 18`, and the relevant L2 material).
-- Add required-header and business-key validation, metadata columns, and multi-entity processing (`Iterations 15–17`).
-- Extend the pipeline with Lookup, Filter, ForEach, parallelism, and explicit failure handling (`Iteration L2`).
-- Review the JSON loader as an alternative source format. It is an extension, not part of the CSV minimum.
+- Read and run the one-entity manual load in `Iteration E11` to understand the file-to-Delta mechanics; it is a learning probe, not the Day 2 acceptance gate.
+- Work through `Iteration E11a. Select one batch folder` and inspect the shared batch resolver.
+- Review how the existing loader validates headers and business keys, selects latest rows, and writes metadata (`Iterations 13–18`).
+- Review the config-driven pipeline's Lookup, Filter, ForEach, parallelism, and file-type routing (`Iteration L2`).
+- Review the JSON loader as an alternative format. It is not part of the current four-table CSV acceptance path.
 
-**Do not pull into Day 2 core:** a complete production-grade loader, atomic multi-entity loading, or the full raw-to-Gold master pipeline.
+**Do not pull into Day 2 core:** developing a new production-grade loader, atomic multi-entity publication, JSON ingestion, or the full raw-to-Gold master pipeline. The existing pipeline handles the four generated entities; the limited CustomerAddress support above is required to meet the five-table Day 2 gate.
 
 ### Day 3 — Establish dbt and describe the sources
 
@@ -152,14 +169,19 @@ verified. See the verification boundary in the current implementation guide.
 
 **Core path (0–2 hours)**
 
-1. Configure the Silver model folder.
-2. Create the minimum typed staging model(s) for the customer and transaction path.
-3. Build a customer dimension and transaction fact using the keys and history available from Bronze.
-4. Run the models and verify that the fact joins to the dimension. This is the Day 5 acceptance gate.
+1. Review the existing Silver configuration and trace how the current models
+  type and join Bronze inputs.
+2. Inspect the customer dimension and transaction fact, including their keys
+  and history assumptions.
+3. Build the Silver layer using the current project selection and run its
+  acceptance tests.
+4. Verify the transaction grain, dimension relationships, and reconciliation
+  checks. This is the Day 5 acceptance gate.
 
 **Additional tasks for the rest of the day**
 
-- Complete staging and validation for all five Bronze entities (Iterations 41–42).
+- Design optional persisted staging models and validation for all five Bronze
+  entities (Iterations 41–42); these are not part of the current dbt graph.
 - Expand customer history and address handling (Iterations 43–46).
 - Add account/card dimensions, date/time dimensions, and historical coverage handling (Iterations 47–49).
 - Complete the transaction star fact and Silver acceptance tests (Iterations 50–52).
@@ -193,8 +215,8 @@ Use these section boundaries when teaching from the detailed material:
 
 | Day | Start | Stop before / after |
 |---|---|---|
-| **1** | `Before Part 0` and `Part 0. Day 3 - Extraction` | Stop after the simplest manual Delta load and its verification in `Iteration E11`. |
-| **2** | `Iterative extensions after the minimum Delta table` | Stop after `Landing development boundary` and the minimal `Iteration L1` pipeline. L2 and the full loader are extensions. |
+| **1** | `Before Part 0`, through `Iteration P2. Create or confirm the Fabric environment` | Stop when the capacity-backed development workspace and `lh_oyster_path` Lakehouse are available. Do not start generation or Landing ingestion. |
+| **2** | `Part 0. Day 3 - Extraction` and the existing Landing implementation guide | Stop after `pl_jb_landing_delta` succeeds and all five required Delta tables, including CustomerAddress, are verified. The manual single-table E11 example is an optional learning probe, not the completion gate. |
 | **3** | `Part I. Make dbt work before modelling anything` | Continue through `Part III. Describe the data, then add checks`; stop after source registration and successful `dbt debug` / `dbt parse`. |
 | **4** | `Part V. Turn source assumptions into dbt tests` and `Part VI. Introduce SCD2 history, then improve it` | Core stop: one customer snapshot and its checks. Parts VII–IX are extensions unless the group progresses quickly. |
 | **5** | `Part X. Build the Silver Kimball star incrementally` | Core stop: minimum customer dimension and transaction fact. Gold models are an extension if time remains. |
@@ -616,15 +638,18 @@ an isolated environment before release.
 
 ---
 
-## Historical teaching appendix
+## Detailed learning path
 
-The material below is retained for its original educational and historical
-context. It describes earlier or proposed designs, including a latest-batch
-loader, a different generator contract, an incremental ledger, separate staging,
-account SCD2 and a time dimension. Those descriptions, example SQL, commands,
-relative links, historical counts and acceptance claims must not be used as
-instructions for the current implementation. Consult the current guide above
-and the checked-in source files instead.
+This is the tutorial's topic-by-topic teaching path, following the six-day
+outline above. It combines the business context, implementation exercises,
+design alternatives, and recorded development evidence. Some iterations
+describe earlier or proposed designs, including a latest-batch loader, an
+incremental ledger, separate staging, account SCD2, and a time dimension; they
+are included to explain the decisions, not to imply that those designs are in
+the current dbt graph. Use each section's **Current code** notes and the
+implementation guide above to distinguish shipped behavior from a learning
+exercise. Historical commands and run results are evidence from their stated
+environment and date, not instructions or acceptance results for a fresh run.
 
 This guide establishes the data model and Fabric prerequisites, follows Day 3
 extraction, then reconstructs our development from dbt setup to the current
@@ -647,8 +672,8 @@ status.
 ordered build and tests in the intended Fabric environment before publishing.
 Historical results below do not validate the current implementation.
 
-**Historical status:** the development stack
-was built and tested end to end. Landing
+**Recorded development snapshot (November 2026):** the development stack
+was built and tested end to end at that time. Landing
 holds the complete `2026-11-18 09:33:59` batch, loaded by the master pipeline
 in Iteration 63 (102 customers, 194 addresses, 102 accounts, 102 debit cards,
 4,840 transactions). The Warehouse layers were built from the
@@ -665,7 +690,7 @@ and scheduling remain follow-up work. The current master export includes a
 semantic-model refresh activity, but its destination, connection, and actual
 execution need separate verification. Production builds have not been run.
 
-## How to use this guide
+### How to work through the detailed lessons
 
 Each iteration is one development step. Read its **Goal**, **Reason and
 need**, and **When and why used** before changing anything. Then apply the
@@ -793,15 +818,15 @@ meaning rather than assuming the layer name defines storage semantics.
 
 
 
-> **DAY 1 — CORE SESSION:** establish the source-to-Landing boundary, run the supplied generator, and land one CSV as Delta. Stop at the first verified Delta table; all loader hardening below is optional extension work.
+> **DAY 1 — CORE SESSION:** prepare the Fabric development workspace and create or confirm its capacity-backed `lh_oyster_path` Lakehouse. Stop when both are available; raw generation and data loading begin on Day 2.
 
 ## Before Part 0: Model and provision the platform
 
 The source exercise begins with conceptual and physical modelling, then sets
 up the Fabric workspace and Lakehouse before extraction or dbt. This section
 adds those prerequisites using the entities and resource names implemented in
-this repository. It does not claim that a workspace or Lakehouse has been
-provisioned by following this document.
+this repository. It guides the learner to create or verify those resources;
+it does not claim that they already exist in the current workspace.
 
 ### The Oyster Bank business story
 
@@ -883,28 +908,29 @@ stable across deliveries. Decide how multiple customer addresses are
 distinguished (the current input includes `AddressType`) before using them in
 downstream joins.
 
-### Iteration P2. Confirm the Fabric environment
+### Iteration P2. Create or confirm the Fabric environment
 
-**Goal:** identify the existing development workspace and required resources.
+**Goal:** finish Day 1 with an accessible development workspace and its Lakehouse.
 
 **Reason and need:** correct code can still write to the wrong environment;
 capacity, permissions, Git bindings, and resource names must be checked first.
 
-**When and why used:** before importing notebooks or creating pipelines,
-confirm the destination that every later activity will reference.
+**When and why used:** before running the generator or importing pipelines,
+create or verify the destination that every later activity will reference.
 
-Before creating resources, verify the intended workspace, assigned Fabric
-capacity, and the operator's workspace permissions. The source exercise
-recommends separate Development, UAT, and Production environments connected
-to source control. For this walkthrough, use the existing development
-workspace and repository setup; additional environments are a deployment
-decision, not a prerequisite to run the documented local dbt checks.
+Use a dedicated development workspace for the training. If an approved
+workspace already exists, reuse it; otherwise create one, assign an available
+Fabric capacity, and grant the participants the required workspace access.
+The source exercise recommends separate Development, UAT, and Production
+environments connected to source control; only the development workspace is
+needed for this first-day gate. Additional environments are a later deployment
+decision.
 
 Connect the intended Fabric workspace to the correct Git provider, repository,
 branch, and folder when workspace Git integration is part of the team's
 workflow. Confirm the branch and sync state before making workspace changes.
-Do not create a duplicate workspace, Lakehouse, or generator just to match
-names from the exercise document.
+Do not create a duplicate workspace just to match a label from the exercise
+document. Create or reuse the Lakehouse below in the selected workspace.
 
 | Exercise document label | Resource used in this repository |
 |---|---|
@@ -912,10 +938,14 @@ names from the exercise document.
 | `nb_GenerateOysterData` | `nb_generate_deterministic_sample_data` |
 | `pl_jb_landing_raw` | Proposed extraction pipeline name; verify the workspace asset before referencing it |
 
-**Check:** the intended workspace has capacity and access, and
-`lh_oyster_path` is available. The generator notebook must be saved in that
-workspace and attached to `lh_oyster_path` as its default Lakehouse before it
-writes to OneLake.
+Create a Lakehouse named `lh_oyster_path` in the selected workspace if it does
+not already exist. Do not create a duplicate when the approved Lakehouse is
+already present.
+
+**Day 1 acceptance:** the workspace is accessible, has an assigned capacity,
+and contains the `lh_oyster_path` Lakehouse. Attach the Lakehouse as the
+generator notebook's default before running it on Day 2; no data load is
+required to complete Day 1.
 
 ### Iteration P3. Agree on the layer boundaries
 
@@ -949,11 +979,12 @@ as capturing every source-side change.
 
 ## Part 0. Day 3 - Extraction
 
-This section follows the **Day 3 - Extraction** boundary, but does not teach
-generator development. Run the existing generator to obtain a raw delivery,
-inspect the files, and then develop the Landing Delta loader. It uses this
-repository's actual names rather than copying the document's older examples
-literally.
+This section follows the source exercise's **Day 3 - Extraction** material;
+in this six-day training plan, its generator and first Landing load are Day 2.
+It does not teach generator development. Run the existing generator to obtain
+a raw delivery, inspect the files, and then develop the Landing Delta loader.
+It uses this repository's actual names rather than copying the document's
+older examples literally.
 
 The `E` iteration prefix keeps the existing dbt iteration numbers stable.
 The generator is a prerequisite only: use it as supplied. These are
@@ -1049,12 +1080,34 @@ Open the existing
 [loader notebook](../../fabric-artifacts/040_Notebooks/030_Framework_notebooks/020_Landing_delta/nb_csv_load_source_to_ld.Notebook/notebook-content.py)
 and attach the same default Lakehouse.
 
-For teaching the basic file-to-table mechanism, start with one explicit,
-successfully validated delivery and one entity:
+For an optional manual exercise on the basic file-to-table mechanism, start
+with one explicit, successfully validated delivery and one entity:
 
-> **[CORE]**
+> **[OPTIONAL EXTENSION]**
 ```python
-source_path = f"{output_path}/Customer_{run_started_at:%Y%m%dT%H%M%S}.csv"
+root_path = "Files/oyster/landing_raw"
+batch_folders = sorted(
+  entry.name.rstrip("/")
+  for entry in notebookutils.fs.ls(root_path)
+  if entry.isDir
+)
+if not batch_folders:
+  raise FileNotFoundError(f"No raw batch folders found under {root_path}")
+
+batch_path = f"{root_path}/{batch_folders[-1]}"
+customer_files = [
+  entry.name
+  for entry in notebookutils.fs.ls(batch_path)
+  if not entry.isDir
+  and entry.name.lower().startswith("customer_")
+  and entry.name.lower().endswith("_core.csv")
+]
+if len(customer_files) != 1:
+  raise ValueError(
+    f"Expected one Customer CSV in {batch_path}; found {len(customer_files)}"
+  )
+
+source_path = f"{batch_path}/{customer_files[0]}"
 target_table = "dbo.ld_oys_customer"
 
 df = (
@@ -1074,15 +1127,22 @@ activities. The existing final loader discovers/selects its own batch.
 **Why:** first understand one read and one write. Do not replace the final
 validated loader with this stripped-down example.
 
+This example uses the newest folder under the generator's raw-data root. Check
+that the generator has completed and the expected Customer file is present
+before running it. It deliberately does not implement the production loader's
+date cutoff, validation, metadata, or replay behavior.
+
 **Check:** inspect `dbo.ld_oys_customer` from the attached Lakehouse and confirm
 its count matches the CSV. The input files remain under **Files**; the Delta
 table is a different object under **Tables**.
 
-**Minimum completion boundary — enough to start dbt**
+**What this one-table probe demonstrates**
 
-At this point the essential Landing-to-dbt contract exists: a physical Delta
-table is available in the Lakehouse and can be queried. For the learning
-sequence, split the work into three small actions:
+This probe demonstrates the read, persist, and verify steps for one entity.
+It does not meet the Day 2 gate: the Customer, Account, DebitCard, and
+Transaction_Ledger tables must all be present as Delta tables. The current
+config-driven Landing pipeline loads that four-table set. For the learning
+sequence, split the one-table probe into three small actions:
 
 1. **Read:** load one known CSV into a Spark DataFrame and inspect its rows and
    schema.
@@ -1090,13 +1150,11 @@ sequence, split the work into three small actions:
 3. **Verify:** read the table back and compare its row count and sample values
    with the source file.
 
-The combined read/write snippet above contains the complete minimal code. The
-following are additional engineering improvements, not prerequisites for
-starting dbt: selecting a batch independently, exposing `p_in_table_name`,
-deriving the output table name, validating paths and files, validating headers
-and business keys, adding lineage columns, and generalizing to multiple
-entities. Develop them in that order when the objective is a reusable Landing
-framework rather than simply providing a source table for dbt.
+The combined read/write snippet above contains the complete one-table probe.
+It is not a replacement for running the checked-in Landing pipeline to load
+all four Day 2 entities. The following sections explain how its loader and
+pipeline capabilities were developed; learners using the checked-in
+implementation can use that pipeline directly rather than rebuilding it.
 
 For the current checked-in loader, the notebook parameter is
 `p_in_table_name`; the destination is derived as
@@ -1388,7 +1446,7 @@ an explicit delivery handoff rather than assuming “latest” identifies this r
 
 
 
-> **DAY 2 — EXTENSIONS:** the one-table manual load is already sufficient to begin this day. Make it reusable and add orchestration; stop the core after one parameterized Notebook activity succeeds.
+> **DAY 2 — CORE SESSION:** generate one raw delivery, provide the CustomerAddress source, run the configured Landing pipeline, and verify all five required entities as Delta tables. The current generator and loader need the address support documented in the Day 2 plan; the manual one-table E11 snippet is only a learning probe.
 
 ### Improve the loader, one responsibility at a time
 
@@ -2333,44 +2391,40 @@ an explicit environment keeps project commands tied to known dependencies.
 the executable used for every local dbt check and mirrored by the runner.
 
 **Change:** create a virtual environment at the repository root.
+Run the following from the workspace/repository root in a PowerShell terminal.
+Keep this terminal open for the later commands; activation applies to this
+terminal session. In a new terminal, activate the environment again.
 
 > **[CORE]**
 ```powershell
 python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install "dbt-core==1.12.6" "dbt-fabric==1.12.0"
+python -m pip check
+dbt --version
 ```
 
-Before installing dbt, check which `dbt-core` versions are available from the
-configured package index:
+If PowerShell blocks the activation script, allow it for this terminal only,
+then run the activation command again:
 
-> **[CORE]**
+> **[REFERENCE ONLY]**
 ```powershell
-python -m pip index versions dbt-core
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned
+.\.venv\Scripts\Activate.ps1
 ```
 
-This lists available versions; it does not install dbt. Choose and pin a
-version compatible with the Fabric adapter before installing.
-
-Use the environment's executable explicitly; activation is optional. This avoids
-accidentally using a globally installed dbt.
+Activation puts `.venv\Scripts` on `PATH`, so `python` and `dbt` resolve to the
+virtual environment. If you skip activation, invoke its executables explicitly:
+use `..\.venv\Scripts\python.exe` and `..\.venv\Scripts\dbt.exe` from the
+`dbt_oyster_path` directory, or prefix those paths with `.` from the repository
+root. Use the virtual-environment Python for package installation as well.
 
 The versions used in this walkthrough are:
 
-> **[CORE]**
+> **[REFERENCE ONLY]**
 ```text
 dbt-core==1.12.6
 dbt-fabric==1.12.0
-```
-
-**Reproducibility step:** these pins were originally recorded in
-`dbt_oyster_path/requirements.txt`, but that file is absent in the current
-checkout. To recreate the environment, first restore a dependency manifest with
-these contents, then install from the repository root:
-
-> **[CORE]**
-```powershell
-.\.venv\Scripts\python.exe -m pip install -r .\dbt_oyster_path\requirements.txt
-.\.venv\Scripts\python.exe -m pip check
-.\.venv\Scripts\dbt.exe --version
 ```
 
 **Best practice:** pin tested dependencies; do not add `packages.yml` or run
@@ -2389,15 +2443,19 @@ scaffolding gives a minimal parseable base before layer-specific changes.
 **When and why used:** for a fresh learning repository only, initialize once;
 in this checkout inspect the existing project instead of overwriting it.
 
-For a fresh repository, from its root:
+For a fresh repository, from the repository root with `.venv` activated:
 
 > **[CORE]**
 ```powershell
-.\.venv\Scripts\dbt.exe init dbt_oyster_path
+dbt init dbt_oyster_path
 ```
 
-Do not initialize over the existing project. Keep the generated comments,
-resource-path settings, and example model configuration.
+After activation, `dbt` resolves to `.venv\Scripts\dbt.exe`, so the short
+command above is sufficient. Without activation, use
+`.\.venv\Scripts\dbt.exe init dbt_oyster_path` from the repository root.
+**Do not run this in the current checkout:** `dbt_oyster_path` already exists.
+This command is only for scaffolding a fresh learning repository. Keep the
+generated comments, resource-path settings, and example model configuration.
 
 **Why:** scaffolding gives us standard folders without premature layer logic.
 
@@ -2449,7 +2507,7 @@ The Lakehouse SQL analytics endpoint supplies landing reads, while the
 
 Create [profiles.yml](../profiles.yml) in the project folder. Minimal shape:
 
-> **[CORE]**
+> **[REFERENCE ONLY]**
 ```yaml
 dbt_oyster_path:
   target: dev
@@ -2462,6 +2520,11 @@ dbt_oyster_path:
       authentication: CLI
       threads: 4
 ```
+
+    This is a template, not a ready-to-run profile: replace the server placeholder
+    with the SQL endpoint copied from the intended development Warehouse. In this
+    checkout, use the existing [profiles.yml](../profiles.yml) and do not overwrite
+    it with this simplified example.
 
 `target` and `outputs` are siblings. `dev` is inside `outputs`. The `profile`
 setting in the project selects `dbt_oyster_path`; `target` selects an output.
@@ -2476,12 +2539,14 @@ Authenticate in a terminal that can reach the Warehouse:
 ```powershell
 az login --allow-no-subscriptions
 Set-Location .\dbt_oyster_path
-..\.venv\Scripts\dbt.exe debug --profiles-dir .
+dbt debug --profiles-dir .
 ```
 
-All following dbt commands assume the project folder as the working directory.
-Use `--profiles-dir .` consistently because our profile is not in the default
-user-level location.
+The virtual environment remains active after changing directories. All
+following dbt commands assume the project folder as the working directory and
+use `--profiles-dir .` because the profile is stored in this project, not in
+the default user-level location. Later reference commands use the explicit
+`..\.venv\Scripts\dbt.exe` path so they can also run without activation.
 
 **Check:** configuration and connection checks pass. This does not yet validate
 landing permissions or prove that models can build.
@@ -2612,9 +2677,11 @@ field documentation or enforcing data assumptions.
 **When and why used:** after Landing pipeline acceptance and dbt connection,
 use `source()` as the stable dependency interface for every downstream resource.
 
-Start [the landing sources file](../models/000_Source/_landing__sources.yml) with:
+For a fresh learning project, a source file could start like this. The block is
+illustrative, not the current project's source configuration; do not create a
+second source file from it in this checkout.
 
-> **[CORE]**
+> **[REFERENCE ONLY]**
 ```yaml
 version: 2
 
@@ -2643,18 +2710,21 @@ declaration does not create its table.
 > **[CORE]**
 ```sql
 select *
-from {{ source('landing', 'customer') }}
+from {{ source('landing_delta_core', 'customer') }}
 ```
 
 resolves to `[lh_oyster_path].[dbo].[ld_oys_customer]`.
 
+Run the following from the `dbt_oyster_path` project directory, after activating
+`.venv` and authenticating to the intended development Warehouse:
+
 > **[CORE]**
 ```powershell
-..\.venv\Scripts\dbt.exe ls --resource-type source --profiles-dir .
-..\.venv\Scripts\dbt.exe show --inline "select top 5 * from {{ source('landing', 'customer') }}" --profiles-dir .
+dbt ls --resource-type source --profiles-dir .
+dbt show --inline "select top 5 * from {{ source('landing_delta_core', 'customer') }}" --profiles-dir .
 ```
 
-**Check:** five sources are discovered and the live sample read succeeds.
+**Check:** four active sources are discovered and the live sample read succeeds.
 `dbt show --select` selects executable nodes, so use `--inline` to sample a source.
 
 ### Iteration 11. Add column names and descriptions to all sources
@@ -2862,9 +2932,12 @@ explicit attribute comparison avoids versions driven only by load metadata.
 **When and why used:** after Landing gates pass, develop one snapshot first;
 settle sentinel and delete behavior before executing its initial history load.
 
-Create [the snapshot YAML](../snapshots/bronze/_bronze__snapshots.yml) initially as:
+The following YAML is an instructional intermediate for a fresh project. The
+current checkout defines this snapshot in
+[b_oys_customer_history.sql](../snapshots/b_oys_customer_history.sql), so do
+not create a second snapshot from this example.
 
-> **[CORE]**
+> **[REFERENCE ONLY]**
 ```yaml
 snapshots:
   - name: b_oys_customer
@@ -2875,8 +2948,17 @@ snapshots:
       check_cols: [FirstName, LastName]
 ```
 
-This is an instructional intermediate version; do not execute the first
-snapshot until the current-row sentinel and deletion choices below are settled.
+This is an instructional intermediate version; do not execute it. The current
+snapshot SQL already defines the key, check columns, delete behavior, and
+current-row sentinel.
+
+To run the existing customer snapshot, from `dbt_oyster_path` with the
+development profile active and the intended Landing data ready:
+
+> **[CORE]**
+```powershell
+dbt snapshot --select b_oys_customer_history --profiles-dir .
+```
 
 **Why `check`:** the source has no reliable per-row modification timestamp.
 `meta_batch_timestamp` changes for every extract; it is not such a timestamp.
